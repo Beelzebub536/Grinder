@@ -6,6 +6,8 @@ pub mod cmd;
 pub mod export;
 pub mod frame;
 pub mod ik;
+pub mod inspect;
 pub mod project;
 pub mod rig;
+pub mod sheet;
 pub mod skeleton;
