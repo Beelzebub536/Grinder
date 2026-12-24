@@ -39,6 +39,12 @@ impl Rig {
 }
 
 pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
+    // unvalidated parsing (compressed game builds) may hit indexing panics on broken files
+    std::panic::catch_unwind(|| load_inner(path))
+        .unwrap_or_else(|_| bail!("not a valid glTF/GLB file"))
+}
+
+fn load_inner(path: &Path) -> anyhow::Result<Rig> {
     let size = std::fs::metadata(path)
         .with_context(|| format!("can't read {}", path.display()))?
         .len();
@@ -46,7 +52,23 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
         bail!("file too large ({} MiB, max 256)", size >> 20);
     }
     let bytes = std::fs::read(path)?;
-    let g = gltf::Gltf::from_slice(&bytes).context("not a valid glTF/GLB file")?;
+    // keep the raw JSON so unknown extensions (VRM, materials) survive export
+    let json: serde_json::Value = if bytes.starts_with(b"glTF") && bytes.len() >= 20 {
+        let n = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
+        serde_json::from_slice(bytes.get(20..20 + n).context("truncated GLB")?)?
+    } else {
+        serde_json::from_slice(&bytes).context("not a valid glTF/GLB file")?
+    };
+    // game builds often require meshopt/webp/quantization; the skeleton is plain JSON, so read it anyway
+    let compressed = json["extensionsRequired"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty());
+    let g = match gltf::Gltf::from_slice(&bytes) {
+        Ok(g) => g,
+        Err(_) if compressed => gltf::Gltf::from_slice_without_validation(&bytes)
+            .context("not a valid glTF/GLB file")?,
+        Err(_) => bail!("not a valid glTF/GLB file"),
+    };
     let doc = &g.document;
 
     let skin = doc
@@ -148,7 +170,16 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
     // joints miss the top of the head on rigs without a head-end bone: also measure the skinned mesh bounds,
     // taken to world through the bind matrix of the skin's first joint
     let bin_ref = g.blob.as_deref();
-    if let (Some(ibm0), Some(b0)) = (
+    let plain = |acc: Option<u64>| {
+        acc.is_some_and(|a| {
+            let a = &json["accessors"][a as usize];
+            a["componentType"] == 5126 && json["bufferViews"][a["bufferView"].as_u64().unwrap_or(u64::MAX) as usize]["extensions"].is_null()
+        })
+    };
+    let ibm_plain = plain(json["skins"][skin.index()]["inverseBindMatrices"].as_u64());
+    let joint_top = hi;
+    if let (true, Some(ibm0), Some(b0)) = (
+        ibm_plain,
         skin.reader(|_| bin_ref)
             .read_inverse_bind_matrices()
             .and_then(|mut m| m.next()),
@@ -160,6 +191,12 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
             .filter(|n| n.skin().map(|s| s.index()) == Some(skin.index()))
         {
             for prim in node.mesh().iter().flat_map(|m| m.primitives()) {
+                let pos_acc = prim
+                    .get(&gltf::Semantic::Positions)
+                    .map(|a| a.index() as u64);
+                if !plain(pos_acc) {
+                    continue;
+                }
                 let bb = prim.bounding_box();
                 for i in 0..8 {
                     let c = Vec3::new(
@@ -173,13 +210,6 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
             }
         }
     }
-    // keep the raw JSON so unknown extensions (VRM, materials) survive export
-    let json: serde_json::Value = if bytes.starts_with(b"glTF") && bytes.len() >= 20 {
-        let n = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
-        serde_json::from_slice(bytes.get(20..20 + n).context("truncated GLB")?)?
-    } else {
-        serde_json::from_slice(&bytes)?
-    };
     let bin = g
         .blob
         .clone()
@@ -196,5 +226,12 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
     };
     rig.map = crate::core::automap::automap(&rig.skeleton, &rig.doc, &rig.bone_node);
     rig.frame = crate::core::frame::detect(&rig.rest_world(), &rig.map);
+    // no mesh measurement and the skeleton ends at the skull base: a head is ~12% of body height
+    if let Some(h) = rig.map.get(crate::core::skeleton::Std::Head) {
+        let head_y = rig.rest_world()[h].translation.y;
+        if (rig.height - (joint_top - lo)).abs() < 1e-4 && joint_top - head_y < 0.01 {
+            rig.height /= 0.88;
+        }
+    }
     Ok(rig)
 }

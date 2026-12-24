@@ -55,11 +55,11 @@ impl Project {
         let idle = mk(&[
             Goal::At(
                 Effector::LHand,
-                f.to_world(sh(Std::LUpperArm) + 0.04 * h, 0.49 * h, -0.15 * h),
+                f.to_world(sh(Std::LUpperArm) + 0.04 * h, 0.49 * h, -0.165 * h),
             ),
             Goal::At(
                 Effector::RHand,
-                f.to_world(sh(Std::RUpperArm) + 0.04 * h, 0.49 * h, 0.15 * h),
+                f.to_world(sh(Std::RUpperArm) + 0.04 * h, 0.49 * h, 0.165 * h),
             ),
             Goal::Pole(Std::LForeArm, -f.right - f.fwd * 0.5),
             Goal::Pole(Std::RForeArm, f.right - f.fwd * 0.5),

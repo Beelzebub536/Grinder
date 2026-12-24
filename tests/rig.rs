@@ -94,3 +94,23 @@ fn hostile_glbs_fail_cleanly() {
     let r = load_glb(&glb(base(serde_json::json!([{"rotation": [0, 0, 0, 0], "children": [1]}, {"translation": [0, 1, 0]}]), serde_json::json!([0, 1])))).map_err(|e| e.to_string()).unwrap();
     assert!(r.height.is_finite());
 }
+
+#[test]
+fn loads_game_build_with_compression_extensions() {
+    let r = load(Opts {
+        compressed_ext: true,
+        ..Opts::default()
+    });
+    assert!(r.map.unmapped().is_empty());
+    assert!((r.height - 1.80).abs() < 0.01, "{}", r.height);
+}
+
+#[test]
+fn height_estimates_head_when_mesh_is_compressed() {
+    let r = load(Opts {
+        compressed_ext: true,
+        no_head_end: true,
+        ..Opts::default()
+    });
+    assert!((r.height - 1.80).abs() < 0.04, "{}", r.height);
+}

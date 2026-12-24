@@ -23,6 +23,8 @@ pub struct Opts {
     pub flipped: bool,
     /// Drop the head_end joint and make the mesh reach the head top instead.
     pub no_head_end: bool,
+    /// Declare compression extensions as required (like a meshopt-optimized game build).
+    pub compressed_ext: bool,
 }
 
 impl Default for Opts {
@@ -35,6 +37,7 @@ impl Default for Opts {
             extra_joints: 0,
             flipped: false,
             no_head_end: false,
+            compressed_ext: false,
         }
     }
 }
@@ -275,6 +278,19 @@ pub fn build(o: Opts) -> Vec<u8> {
             {"bufferView": 3, "componentType": 5126, "count": njoints, "type": "MAT4"}
         ]
     });
+    if o.compressed_ext {
+        let ext = json!([
+            "EXT_meshopt_compression",
+            "EXT_texture_webp",
+            "KHR_mesh_quantization"
+        ]);
+        doc["extensionsUsed"] = ext.clone();
+        doc["extensionsRequired"] = ext;
+        // mark mesh and bind-matrix views as meshopt-compressed (data stays readable for the test)
+        for v in doc["bufferViews"].as_array_mut().unwrap() {
+            v["extensions"] = json!({"EXT_meshopt_compression": {"buffer": 0, "byteLength": 4, "byteStride": 4, "count": 1, "mode": "ATTRIBUTES"}});
+        }
+    }
     if o.skin {
         doc["skins"] = json!([{"joints": joint_nodes, "inverseBindMatrices": 3}]);
         doc["nodes"][1]["skin"] = json!(0);
