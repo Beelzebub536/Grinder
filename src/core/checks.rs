@@ -302,31 +302,53 @@ fn outside(poly: &[Vec2], p: Vec2) -> (f32, Vec2) {
         .unwrap()
 }
 
+/// Support area of the grounded feet on the floor, in (fwd, right) metres. Empty when no foot is down.
+pub fn support(rig: &Rig, w: &[Affine3A]) -> Vec<Vec2> {
+    let (m, rest) = (0.04 * rig.height, rig.rest_world());
+    let g = |v: Vec3| {
+        let (a, _, c) = rig.frame.from_world(v);
+        Vec2::new(a, c)
+    };
+    let mut pts = vec![];
+    for (foot, toe) in [(LFoot, LToe), (RFoot, RToe)] {
+        let Some(fb) = rig.map.get(foot) else {
+            continue;
+        };
+        let up = |v: Vec3| rig.frame.from_world(v).1;
+        if up(w[fb].translation.into()) > up(rest[fb].translation.into()) + 0.02 {
+            continue;
+        }
+        let a = g(w[fb].translation.into());
+        let b = rig.map.get(toe).map_or(a, |tb| g(w[tb].translation.into()));
+        let d = (b - a).try_normalize().unwrap_or(Vec2::X);
+        let n = d.perp();
+        for q in [a - d * m, b + d * m] {
+            pts.push(q + n * m);
+            pts.push(q - n * m);
+        }
+    }
+    if pts.is_empty() { pts } else { hull(pts) }
+}
+
+/// How far the centre of mass is outside the support area (0 inside or with no foot down),
+/// and the outward direction in (fwd, right).
+pub fn com_out(rig: &Rig, w: &[Affine3A]) -> (f32, Vec2) {
+    let s = support(rig, w);
+    let (a, _, c) = rig.frame.from_world(com(rig, w));
+    if s.is_empty() {
+        (0.0, Vec2::ZERO)
+    } else {
+        outside(&s, Vec2::new(a, c))
+    }
+}
+
 fn balance(c: &Ctx) -> Vec<String> {
-    let m = 0.04 * c.h;
     let mut hits = vec![];
     for &f in &c.frames {
-        if c.clip.is_airborne(f) {
+        if c.clip.is_airborne(f) || support(c.rig, &c.w[f as usize]).is_empty() {
             continue;
         }
-        let mut pts = vec![];
-        for (foot, toe) in [(LFoot, LToe), (RFoot, RToe)] {
-            if c.c(c.p(f, foot)).y > c.rest_up(foot) + 0.02 {
-                continue;
-            }
-            let a = c.ground2(c.p(f, foot));
-            let b = c.b(toe).map_or(a, |_| c.ground2(c.p(f, toe)));
-            let d = (b - a).try_normalize().unwrap_or(Vec2::X);
-            let n = d.perp();
-            for q in [a - d * m, b + d * m] {
-                pts.push(q + n * m);
-                pts.push(q - n * m);
-            }
-        }
-        if pts.is_empty() {
-            continue;
-        }
-        let (dist, dir) = outside(&hull(pts), c.ground2(com(c.rig, &c.w[f as usize])));
+        let (dist, dir) = com_out(c.rig, &c.w[f as usize]);
         if dist > 0.03 {
             hits.push((f, dist, dir))
         }

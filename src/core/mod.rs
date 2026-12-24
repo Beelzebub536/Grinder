@@ -3,6 +3,7 @@ pub mod automap;
 pub mod checks;
 pub mod clip;
 pub mod cmd;
+pub mod edit;
 pub mod export;
 pub mod frame;
 pub mod ik;

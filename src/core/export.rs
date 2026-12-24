@@ -80,6 +80,37 @@ fn push(
     accs.len() - 1
 }
 
+/// Hips translation per pose with the feet's horizontal travel removed (clip plays in place).
+pub fn inplace_hips(rig: &Rig, poses: &[crate::core::skeleton::Pose]) -> Vec<Vec3> {
+    let (f, hips) = (&rig.frame, rig.hips());
+    let base = |w: &[glam::Affine3A]| -> Vec3 {
+        let feet: Vec<Vec3> = [Std::LFoot, Std::RFoot]
+            .iter()
+            .filter_map(|s| rig.map.get(*s))
+            .map(|b| w[b].translation.into())
+            .collect();
+        if feet.is_empty() {
+            return Vec3::ZERO;
+        }
+        let m = feet.iter().sum::<Vec3>() / feet.len() as f32;
+        m - f.up * m.dot(f.up)
+    };
+    let Some(p0) = poses.first() else {
+        return vec![];
+    };
+    let b0 = base(&rig.world(p0));
+    poses
+        .iter()
+        .map(|p| {
+            let w = rig.world(p);
+            let parent = rig.skeleton.bones[hips]
+                .parent
+                .map_or(rig.skeleton.root_world, |pi| w[pi]);
+            p.hips_t - parent.inverse().transform_vector3(base(&w) - b0)
+        })
+        .collect()
+}
+
 /// Write the source model plus one baked animation per clip. Never overwrites the source.
 pub fn export(rig: &Rig, clips: &[&Clip], out: &Path, opts: ExportOpts) -> Result<String, String> {
     let fname = out
@@ -183,35 +214,12 @@ pub fn export(rig: &Rig, clips: &[&Clip], out: &Path, opts: ExportOpts) -> Resul
                 "rotation",
             );
         }
-        // hips translation; in place = remove the feet's horizontal travel
-        let f = &rig.frame;
-        let base = |w: &[glam::Affine3A]| -> Vec3 {
-            let feet: Vec<Vec3> = [Std::LFoot, Std::RFoot]
-                .iter()
-                .filter_map(|s| rig.map.get(*s))
-                .map(|b| w[b].translation.into())
-                .collect();
-            if feet.is_empty() {
-                return Vec3::ZERO;
-            }
-            let m = feet.iter().sum::<Vec3>() / feet.len() as f32;
-            m - f.up * m.dot(f.up)
+        let hips_t: Vec<Vec3> = if opts.root_motion {
+            poses.iter().map(|p| p.hips_t).collect()
+        } else {
+            inplace_hips(rig, &poses)
         };
-        let w0 = rig.world(&poses[0]);
-        let b0 = base(&w0);
-        let mut data = Vec::with_capacity(n * 3);
-        for p in &poses {
-            let mut t = p.hips_t;
-            if !opts.root_motion {
-                let w = rig.world(p);
-                let travel = base(&w) - b0;
-                let parent = rig.skeleton.bones[hips]
-                    .parent
-                    .map_or(rig.skeleton.root_world, |pi| w[pi]);
-                t -= parent.inverse().transform_vector3(travel);
-            }
-            data.extend_from_slice(&t.to_array());
-        }
+        let data: Vec<f32> = hips_t.iter().flat_map(|t| t.to_array()).collect();
         add(
             &mut bin,
             &mut doc,
