@@ -158,7 +158,7 @@ pub fn diff(rig: &Rig, ai: Option<&Clip>, cur: &Clip, f: u32) -> String {
             out.push(format!("f{f}: {} at {} (was {})", e.name(), pos(a), pos(b)));
         }
     }
-    let (wn, ww) = (rig.world(&now), rig.world(&was));
+    let wn = rig.world(&now);
     let rot = |a: &glam::Affine3A| a.to_scale_rotation_translation().1;
     for s in [
         Std::Hips,
@@ -172,7 +172,12 @@ pub fn diff(rig: &Rig, ai: Option<&Clip>, cur: &Clip, f: u32) -> String {
         Std::RFoot,
     ] {
         let Some(b) = rig.map.get(s) else { continue };
-        let (axis, ang) = (rot(&wn[b]) * rot(&ww[b]).inverse()).to_axis_angle();
+        // compare against the parent, so a hand carried by a moved arm doesn't count as turned
+        let (local_axis, ang) = (now.rot[b] * was.rot[b].inverse()).to_axis_angle();
+        let parent = rig.skeleton.bones[b]
+            .parent
+            .map_or(rot(&rig.skeleton.root_world), |p| rot(&wn[p]));
+        let axis = parent * local_axis;
         let deg = ang.to_degrees();
         if deg > 8.0 && deg < 352.0 {
             // small-angle split onto the character's axes, same signs as the yaw/pitch/roll commands

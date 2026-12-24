@@ -5,8 +5,117 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Grinder viewer</title>
 <script type="importmap">{"imports": {"three": "/vendor/three.module.min.js", "three/addons/": "/vendor/addons/"}}</script>
+<style>
+:root {
+  --bg: #0f1117; --panel: #171a23; --panel-2: #1f2330; --border: #2a3040;
+  --text: #e6e8ee; --muted: #9aa3b2; --primary: #8b5cf6; --primary-text: #fff;
+  --ok: #10b981; --bad: #ef4444; --key: #f59e0b; --left: #3b82f6; --right: #ef4444;
+  --r: 8px; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
+canvas { display: block; }
+button, select, textarea { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; }
+button { min-height: 34px; padding: 0 12px; cursor: pointer; transition: background .15s, border-color .15s; }
+button:hover:not(:disabled) { border-color: var(--primary); }
+button:disabled { opacity: .4; cursor: default; }
+button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.panel { position: absolute; background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--border); border-radius: var(--r); padding: 12px; }
+#top { top: 12px; left: 12px; display: flex; gap: 10px; align-items: center; }
+#top h1 { font-size: 15px; margin: 0 6px 0 0; letter-spacing: .02em; }
+#status { color: var(--muted); font-size: 13px; }
+#side { top: 12px; right: 12px; width: 280px; max-height: calc(100% - 140px); overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+#side h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 6px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+#basket { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#basket li { display: flex; gap: 6px; align-items: flex-start; background: var(--panel-2); border-radius: 6px; padding: 6px 8px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+#basket li span { flex: 1; }
+#basket li button { min-height: 24px; padding: 0 8px; }
+textarea { width: 100%; min-height: 56px; padding: 6px 8px; resize: vertical; }
+#bottom { left: 12px; right: 304px; bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+#controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+#frame { min-width: 92px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+#track { position: relative; height: 40px; background: var(--panel-2); border-radius: 6px; cursor: pointer; touch-action: none; }
+#track .tick { position: absolute; top: 28px; width: 1px; height: 8px; background: var(--border); }
+#track .key { position: absolute; top: 9px; width: 14px; height: 14px; margin-left: -7px; background: var(--key); transform: rotate(45deg); border-radius: 2px; cursor: ew-resize; }
+#track .key.edited { background: var(--primary); }
+#track .event { position: absolute; top: 0; font-size: 10px; color: var(--bad); margin-left: -8px; }
+#track .head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+#hint { color: var(--muted); font-size: 12px; }
+#toast { position: absolute; left: 50%; top: 72px; transform: translateX(-50%); display: none; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--primary); border-radius: var(--r); padding: 8px 12px; }
+#toast.bad { border-color: var(--bad); }
+#nudge { display: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
 </head>
 <body>
+<div id="top" class="panel">
+  <h1>Grinder</h1>
+  <select id="clip" aria-label="Clip"></select>
+  <span id="status" role="status">connecting…</span>
+</div>
+
+<div id="side" class="panel">
+  <section>
+    <h2>View</h2>
+    <div class="row">
+      <button data-view="side">Side</button><button data-view="front">Front</button><button data-view="top">Top</button>
+    </div>
+  </section>
+  <section>
+    <h2>Show</h2>
+    <div class="row">
+      <button id="balance" aria-pressed="true" title="When you drag, the hips shift so the body stays over its feet">Auto-balance</button>
+      <button id="travel" aria-pressed="false" title="Off: plays in place, like the export">Travel</button>
+      <button id="onion" aria-pressed="true" title="Ghosts of the previous and next key">Ghosts</button>
+      <button id="trails" aria-pressed="false" title="Paths of hands and feet">Trails</button>
+      <button id="advanced" aria-pressed="false" title="Click a dot to rotate that joint">Rotate joints</button>
+    </div>
+  </section>
+  <section>
+    <h2>Pin in place</h2>
+    <div class="row" id="pins">
+      <button data-pin="lhand">L hand</button><button data-pin="rhand">R hand</button>
+      <button data-pin="lfoot">L foot</button><button data-pin="rfoot">R foot</button>
+    </div>
+  </section>
+  <section id="nudge" aria-label="Move the selected dot">
+    <h2>Move <span id="nudge-name"></span> (1 cm, Shift = 5 cm)</h2>
+    <div class="row">
+      <button data-n="0,1,0">Up</button><button data-n="0,-1,0">Down</button>
+      <button data-n="1,0,0">Forward</button><button data-n="-1,0,0">Back</button>
+      <button data-n="0,0,-1">Left</button><button data-n="0,0,1">Right</button>
+    </div>
+  </section>
+  <section>
+    <h2>Message to your AI</h2>
+    <ul id="basket" aria-live="polite"></ul>
+    <textarea id="note" placeholder="Optional note, e.g. punch should be faster" aria-label="Note for your AI"></textarea>
+    <div class="row" style="margin-top:6px">
+      <button id="add" title="Adds what you changed on this frame">Add this frame</button>
+      <button id="send" class="primary" disabled>Send</button>
+    </div>
+  </section>
+</div>
+
+<div id="bottom" class="panel">
+  <div id="controls">
+    <button id="prev" aria-label="Previous frame">&#9664;</button>
+    <button id="play" aria-label="Play">Play</button>
+    <button id="next" aria-label="Next frame">&#9654;</button>
+    <span id="frame">–</span>
+    <select id="speed" aria-label="Speed"><option value="1">1×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option></select>
+    <button id="undo" disabled>Undo</button>
+    <button id="redo" disabled>Redo</button>
+    <span id="hint">Drag a dot to pose · Space play · ←/→ frame · Ctrl+Z undo · drag a ◆ to retime</span>
+  </div>
+  <div id="track" role="slider" aria-label="Timeline" tabindex="0"></div>
+</div>
+
+<div id="toast" role="alert"><span id="toast-text"></span><button id="copy" style="display:none">Copy "check feedback"</button></div>
+
 <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -149,3 +149,28 @@ fn frame_data_shapes() {
     assert_eq!(d["rot"][0].as_array().unwrap().len(), 21);
     assert!(d["tip"].is_null());
 }
+
+#[test]
+fn diff_reports_only_turned_joints_not_carried_ones() {
+    let p = proj(Opts::default(), "clip a len 10 from idle");
+    let (r, c) = (p.rig.as_ref().unwrap(), p.clip().unwrap());
+    let mut edited = c.clone();
+    let pose = drag(
+        r,
+        c,
+        5,
+        Effector::RHand,
+        r.frame.to_world(0.2, 1.75, 0.2),
+        false,
+    )
+    .unwrap();
+    set_key(&mut edited, 5, pose);
+    let d = diff(r, Some(c), &edited, 5);
+    assert!(
+        d.contains("rhand at") && !d.contains("r_hand turned"),
+        "{d}"
+    );
+    let turned = rotate(r, &edited, 5, Std::Chest, Quat::from_rotation_y(0.4)).unwrap();
+    set_key(&mut edited, 5, turned);
+    assert!(diff(r, Some(c), &edited, 5).contains("chest turned"));
+}
