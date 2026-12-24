@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use glam::{Quat, Vec3};
+use glam::Quat;
 use grinder::core::clip::*;
 use grinder::core::ik::Effector;
 use grinder::core::project::*;

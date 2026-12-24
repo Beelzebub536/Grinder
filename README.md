@@ -64,6 +64,22 @@ attack is saved so you can trigger effects:
 
 Tested with free models (three.js Xbot, Soldier, Michelle; Khronos CesiumMan, RiggedFigure; a VRM 1.0 sample) and Quaternius rigs, including compressed game builds (meshopt, WebP).
 
+## Benchmark
+
+Same request ("20-frame right jab, feet planted, punch at frame 8, check it, export"), same character (Xbot),
+same AI (Claude Sonnet in Claude Code), one run each:
+
+| | Grinder | blender-mcp |
+|---|---|---|
+| Total tokens | **286k** | 481k |
+| AI output tokens | **1.7k** | 5.7k |
+| Time | **20 s** | 52 s |
+| Cost | **$0.19** | $0.23 |
+| Export | your clips kept, 30 fps, hit event | one clip, other clips dropped, 24 fps |
+
+Both punches looked about the same. Most of both totals is Claude Code's own instructions, re-read on every
+turn; the gap is what each tool adds. One run is a small sample, so treat these as rough numbers.
+
 ## Compared to other tools
 
 | Tool | Grinder instead |
