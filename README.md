@@ -32,7 +32,17 @@ Use the full path to the `grinder` program you downloaded.
 
 > Load `C:/game/hero.glb` and make a 1-second right jab. Check it and export `hero_jab.glb`.
 
-Your model must already have a skeleton (free auto-rigging: Mesh2Motion).
+Your model must already have a skeleton (free auto-rigging: Mesh2Motion). No model yet? Say "use the built-in mannequin".
+
+## 4. Watch it and fix it yourself
+
+Ask your AI to "open the viewer". You get a link to a page that shows your character playing the move:
+
+![The Grinder viewer: drag the dots to fix a pose](docs/media/viewer.jpg)
+
+- **Drag a dot** (hands, feet, hips, chest, head) to fix a pose. Feet on the floor stay put and the body keeps its balance.
+- **Undo** anything with Ctrl+Z. Drag a ◆ on the timeline to change timing.
+- Can't fix it? Click **Add this frame**, write a note, press **Send**, and tell your AI "check feedback". It gets only what you changed, not every drag.
 
 Grinder keeps its working notes in your user data folder (`~/.local/share/grinder`, `~/Library/Application Support/grinder` or `%APPDATA%\grinder`), never next to your model, so nothing extra ships with your game.
 
@@ -92,7 +102,7 @@ turn; the gap is what each tool adds. One run is a small sample, so treat these 
 
 ## Coming next
 
-A browser viewer where you drag a hand or foot to fix a pose, then send the change back to the AI.
+2D and pixel-art output (render your 3D moves to sprite sheets).
 
 ## License
 
