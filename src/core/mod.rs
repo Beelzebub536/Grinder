@@ -1,5 +1,6 @@
 pub mod automap;
 pub mod clip;
+pub mod cmd;
 pub mod export;
 pub mod frame;
 pub mod ik;
