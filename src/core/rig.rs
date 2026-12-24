@@ -73,7 +73,13 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
     let skeleton = Skeleton { bones, root_world };
     let rest = skeleton.world(&skeleton.rest_rot(), None);
     let (lo, hi) = rest.iter().fold((f32::MAX, f32::MIN), |(lo, hi), m| (lo.min(m.translation.y), hi.max(m.translation.y)));
-    let json = serde_json::to_value(g.document.clone().into_json())?;
+    // keep the raw JSON so unknown extensions (VRM, materials) survive export
+    let json: serde_json::Value = if bytes.starts_with(b"glTF") && bytes.len() >= 20 {
+        let n = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
+        serde_json::from_slice(bytes.get(20..20 + n).context("truncated GLB")?)?
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
     let bin = g.blob.clone().context("only .glb files with embedded data are supported")?;
     let mut rig = Rig {
         skeleton, map: Mapping::default(), frame: CharFrame::default(), height: hi - lo,
