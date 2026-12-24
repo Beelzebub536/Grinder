@@ -3,6 +3,7 @@ use grinder::core::cmd::*;
 use grinder::core::ik::Effector;
 use grinder::core::skeleton::Std;
 
+#[allow(dead_code)]
 pub const SPEC_EXAMPLE: &str = "clip punch_r len 24 fps 30 from idle
 f0 = idle
 f6: rhand at fwd 0.15 up 1.35 right 0.1 ; hips yaw -25 ; chest yaw -20 ; rknee aim fwd

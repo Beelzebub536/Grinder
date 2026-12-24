@@ -1,0 +1,9 @@
+clip punch_r len 24 fps 30 from idle
+f0 = idle
+f6: rhand at fwd 0.15 up 1.35 right 0.1 ; hips yaw -25 ; chest yaw -20 ; rknee aim fwd
+f9: rhand at fwd 0.75 up 1.45 right 0.05 ; hips yaw 20 ; chest yaw 25
+lfoot pin f0-24 ; rfoot pin f0-24
+f9-12 hold
+f24 = idle
+ease f6-9 in ; ease f12-24 out
+event hit f9

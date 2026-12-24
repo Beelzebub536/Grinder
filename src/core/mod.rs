@@ -1,3 +1,4 @@
+pub mod apply;
 pub mod automap;
 pub mod clip;
 pub mod cmd;
