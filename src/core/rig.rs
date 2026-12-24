@@ -54,6 +54,9 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
         .max_by_key(|s| s.joints().count())
         .context("model has no skeleton — rig it first (e.g. Mesh2Motion)")?;
     let joints: Vec<usize> = skin.joints().map(|n| n.index()).collect();
+    if joints.is_empty() {
+        bail!("model has no skeleton — rig it first (e.g. Mesh2Motion)");
+    }
     if joints.len() > MAX_BONES {
         bail!("too many bones ({}, max {MAX_BONES})", joints.len());
     }
@@ -62,7 +65,20 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
     let mut parent = vec![None; n];
     for node in doc.nodes() {
         for c in node.children() {
-            parent[c.index()] = Some(node.index());
+            if parent[c.index()].replace(node.index()).is_some() {
+                bail!("invalid node tree (node {} has two parents)", c.index());
+            }
+        }
+    }
+    // a cycle would make every walk up the tree loop forever
+    for start in 0..n {
+        let (mut i, mut steps) = (start, 0);
+        while let Some(p) = parent[i] {
+            i = p;
+            steps += 1;
+            if steps > n {
+                bail!("invalid node tree (cycle)");
+            }
         }
     }
     let local: Vec<Transform> = doc
@@ -71,7 +87,9 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
             let (t, r, s) = node.transform().decomposed();
             Transform {
                 t: Vec3::from(t),
-                r: Quat::from_array(r).normalize(),
+                r: Some(Quat::from_array(r).normalize())
+                    .filter(|q| q.is_finite())
+                    .unwrap_or(Quat::IDENTITY),
                 s: Vec3::from(s),
             }
         })

@@ -129,3 +129,65 @@ fn huge_frame_range_is_rejected() {
     assert!(text(g.inspect(a("f0-4000000000 rhand"))).starts_with("error: "));
     assert!(t.elapsed().as_secs() < 1, "took {:?}", t.elapsed());
 }
+
+fn loaded() -> (Grinder, std::path::PathBuf) {
+    let g = Grinder::new();
+    let model = write_tmp(build(Opts::default()));
+    text(g.rig(a(&format!("load {}", model.display()))));
+    (g, model)
+}
+fn pose(g: &Grinder, s: &str) -> String {
+    text(g.pose(Parameters(Lines { lines: s.into() })))
+}
+
+#[test]
+fn nan_and_inf_rejected() {
+    let (g, _) = loaded();
+    pose(&g, "clip a len 10");
+    assert!(pose(&g, "f5: hips at up NaN").starts_with("error: "));
+    assert!(pose(&g, "f5: hips yaw inf").starts_with("error: "));
+}
+
+#[test]
+fn duplicate_map_refused_and_server_survives() {
+    let (g, _) = loaded();
+    assert!(text(g.rig(a("map l_hand=l_forearm"))).starts_with("error: "));
+    pose(&g, "clip a len 10");
+    assert!(pose(&g, "f5: lhand at fwd 0.3 up 1.2").starts_with("ok"));
+}
+
+#[test]
+fn stale_sidecar_is_dropped() {
+    let (g, model) = loaded();
+    pose(&g, "clip a len 10 from idle");
+    let side = model.with_extension("grinder.json");
+    let mut j: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&side).unwrap()).unwrap();
+    j["map"]["by_std"][0] = serde_json::json!(999);
+    std::fs::write(&side, j.to_string()).unwrap();
+    let g2 = Grinder::new();
+    let r = text(g2.rig(a(&format!("load {}", model.display()))));
+    assert!(r.contains("doesn't match this model"), "{r}");
+    pose(&g2, "clip b len 4");
+    assert!(text(g2.check(a(""))).starts_with("ok "));
+}
+
+#[test]
+fn rename_onto_existing_refused() {
+    let (g, _) = loaded();
+    pose(&g, "clip a len 10\nclip b len 20");
+    assert!(text(g.clip(a("rename a b"))).starts_with("error: "));
+}
+
+#[test]
+fn export_needs_glb_and_allows_spaces() {
+    let (g, model) = loaded();
+    pose(&g, "clip a len 4");
+    assert!(text(g.export(a("notes.txt"))).starts_with("error: "));
+    let dir = model.parent().unwrap().join("with space");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("a b.glb");
+    let _ = std::fs::remove_file(&out);
+    let r = text(g.export(a(&format!("{} force", out.display()))));
+    assert!(r.starts_with("wrote a b.glb"), "{r}");
+}

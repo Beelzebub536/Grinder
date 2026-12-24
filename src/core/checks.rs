@@ -178,7 +178,12 @@ fn slide(c: &Ctx) -> Vec<String> {
 
 fn ground(c: &Ctx) -> Vec<String> {
     let mut out = vec![];
-    let mut joints = vec![(LFoot, true), (RFoot, true), (LHand, false), (RHand, false)];
+    let mut joints = vec![(LFoot, true), (RFoot, true)];
+    for h in [LHand, RHand] {
+        if c.b(h).is_some() {
+            joints.push((h, false))
+        }
+    }
     for t in [LToe, RToe] {
         if c.b(t).is_some() {
             joints.push((t, true))

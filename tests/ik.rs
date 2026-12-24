@@ -130,3 +130,16 @@ fn weapon_tip_and_blade_direction_together() {
     assert!(weapon_tip(&r, &p, &wpn).distance(t) < 0.01);
     assert!(hand_dir(&r, &r.world(&p), Side::R).angle_between(d) < 0.02);
 }
+
+#[test]
+fn goal_on_unmapped_bone_warns() {
+    let mut r = load(Opts::default());
+    r.map.by_std[Std::LShoulder.idx()] = None;
+    let (_, w) = solve(
+        &r,
+        &r.rest_pose(),
+        &[Goal::Rot(Std::LShoulder, r.frame.rot(20.0, 0.0, 0.0))],
+        None,
+    );
+    assert!(w.iter().any(|w| w.contains("l_shoulder")), "{w:?}");
+}

@@ -62,3 +62,35 @@ fn height_uses_mesh_when_no_head_end_bone() {
     assert_eq!(r.skeleton.bones.len(), 23);
     assert!((r.height - 1.80).abs() < 0.01, "{}", r.height);
 }
+
+fn glb(doc: serde_json::Value) -> std::path::PathBuf {
+    write_tmp(grinder::core::export::pack_glb(
+        &serde_json::to_vec(&doc).unwrap(),
+        &[0; 4],
+    ))
+}
+
+#[test]
+fn hostile_glbs_fail_cleanly() {
+    let base = |nodes: serde_json::Value, joints: serde_json::Value| {
+        serde_json::json!({
+            "asset": {"version": "2.0"}, "nodes": nodes, "skins": [{"joints": joints}],
+            "buffers": [{"byteLength": 4}]
+        })
+    };
+    // node cycle
+    let t = std::time::Instant::now();
+    assert!(
+        load_glb(&glb(base(
+            serde_json::json!([{"children": [1]}, {"children": [0]}]),
+            serde_json::json!([0, 1])
+        )))
+        .is_err()
+    );
+    assert!(t.elapsed().as_secs() < 1);
+    // empty joint list
+    assert!(load_glb(&glb(base(serde_json::json!([{}]), serde_json::json!([])))).is_err());
+    // zero rotation quaternion: loads with finite numbers
+    let r = load_glb(&glb(base(serde_json::json!([{"rotation": [0, 0, 0, 0], "children": [1]}, {"translation": [0, 1, 0]}]), serde_json::json!([0, 1])))).map_err(|e| e.to_string()).unwrap();
+    assert!(r.height.is_finite());
+}

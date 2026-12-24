@@ -174,7 +174,7 @@ fn two_bone(
     let to = t - pa;
     let dist = to.length();
     let miss = (dist - (l1 + l2)).max(0.0);
-    let d = dist.clamp((l1 - l2).abs() + 1e-4, l1 + l2 - 1e-4);
+    let d = dist.max((l1 - l2).abs() + 1e-4).min(l1 + l2 - 1e-4);
     let dir = to.try_normalize().unwrap_or(rig.frame.fwd);
     let bend = (pole - dir * pole.dot(dir))
         .try_normalize()
@@ -249,6 +249,19 @@ pub fn solve(
     let f = &rig.frame;
 
     for g in goals {
+        let missing = match g {
+            Goal::Rot(s, _) | Goal::Pole(s, _) => bone(*s).is_none().then_some(*s),
+            Goal::At(Effector::Chest, _) => [Std::Spine, Std::Chest]
+                .into_iter()
+                .find(|s| bone(*s).is_none()),
+            Goal::At(Effector::Head, _) => [Std::Neck, Std::Head]
+                .into_iter()
+                .find(|s| bone(*s).is_none()),
+            _ => None,
+        };
+        if let Some(s) = missing {
+            warn.push(format!("{} is not on this rig, goal ignored", s.name()));
+        }
         if let Goal::Rot(s, q) = g
             && let Some(b) = bone(*s)
         {

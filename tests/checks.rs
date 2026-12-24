@@ -127,3 +127,11 @@ fn grinder_only(script: &str) -> String {
         Some(&["slide"]),
     )
 }
+
+#[test]
+fn rig_without_hands_does_not_panic() {
+    let mut r = load(Opts::default());
+    r.map.by_std[grinder::core::skeleton::Std::LHand.idx()] = None;
+    let c = grinder::core::clip::Clip::new("a", 4, 30);
+    assert!(run(&r, &c, None, None).starts_with("ok "));
+}

@@ -67,8 +67,10 @@ impl Grinder {
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
-        let mut p = self.state.lock().map_err(|_| "internal state poisoned")?;
-        f(&mut p)
+        let mut p = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // a bug must not take the whole session down
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut p)))
+            .unwrap_or_else(|_| Err("internal error (please report it); state kept".into()))
     }
 
     fn save(p: &Project) -> Result<(), String> {
@@ -85,6 +87,9 @@ impl Grinder {
             21 - r.map.unmapped().len(),
             (r.height * 100.0).round()
         );
+        if !(0.3..=3.0).contains(&r.height) {
+            s += "\nwarning: unusual height — is the model in centimeters? scale it to meters";
+        }
         if !p.clips.is_empty() {
             s += &format!(
                 "\nclips: {}",
@@ -119,6 +124,24 @@ impl Grinder {
                 } else {
                     Project::default()
                 };
+                let n = r.skeleton.bones.len();
+                let fits = p
+                    .map
+                    .as_ref()
+                    .is_none_or(|m| m.by_std.iter().flatten().all(|&b| b < n))
+                    && p.clips
+                        .values()
+                        .flat_map(|c| c.keys.values().map(|k| &k.pose))
+                        .chain(p.poses.values())
+                        .all(|q| q.rot.len() == n);
+                let mut note = String::new();
+                if !fits {
+                    p = Project::default();
+                    note = format!(
+                        "\nnote: {} doesn't match this model (bones changed) — started fresh",
+                        side.display()
+                    );
+                }
                 if let Some(m) = p.map.take() {
                     r.map = m;
                     r.frame = frame::detect(&r.rest_world(), &r.map);
@@ -126,8 +149,10 @@ impl Grinder {
                 p.map = Some(r.map.clone());
                 p.rig_path = Some(path);
                 p.rig = Some(r);
-                let s = Self::summary(&p);
-                Self::save(&p)?;
+                let mut s = Self::summary(&p) + &note;
+                if let Err(e) = Self::save(&p) {
+                    s += &format!("\nwarning: {e} (work won't be saved)");
+                }
                 self.with(|st| {
                     *st = p;
                     Ok(s)
@@ -152,6 +177,9 @@ impl Grinder {
                         .iter()
                         .position(|n| *n == b)
                         .ok_or_else(|| cmd::unknown(b, &names))?;
+                    if let Some(other) = r.map.std_of(bi).filter(|o| *o != s) {
+                        return Err(format!("{b} is already mapped to {}", other.name()));
+                    }
                     r.map.set(s, bi);
                 }
                 r.frame = frame::detect(&r.rest_world(), &r.map);
@@ -186,6 +214,9 @@ impl Grinder {
                 }
                 "rename" => {
                     let (a, b) = (get(1)?, get(2)?);
+                    if p.clips.contains_key(b) {
+                        return Err(format!("clip '{b}' already exists"));
+                    }
                     let mut c = p.clips.remove(a).ok_or_else(|| format!("no clip '{a}'"))?;
                     c.name = b.into();
                     p.clips.insert(b.into(), c);
@@ -227,8 +258,14 @@ impl Grinder {
     fn pose_cmd(&self, lines: &str) -> R {
         let cmds = cmd::parse(lines)?;
         self.with(|p| {
+            let before = p.clone();
             let r = apply::apply(p, cmds)?;
-            Self::save(p)?;
+            if let Err(e) = Self::save(p) {
+                let rig = p.rig.take();
+                *p = before;
+                p.rig = rig;
+                return Err(e);
+            }
             Ok(r)
         })
     }
@@ -311,11 +348,13 @@ impl Grinder {
     fn export_cmd(&self, c: &str) -> R {
         self.with(|p| {
             let r = p.rig.as_ref().ok_or("no rig loaded — call rig first")?;
-            let mut t = c.split_whitespace();
-            let path = PathBuf::from(
-                t.next()
-                    .ok_or("give an output path, e.g. export punch.glb")?,
-            );
+            let c = c.trim();
+            let end = c
+                .to_lowercase()
+                .find(".glb")
+                .map(|i| i + 4)
+                .ok_or("give an output path ending in .glb, e.g. punch.glb")?;
+            let (path, t) = (PathBuf::from(&c[..end]), c[end..].split_whitespace());
             // relative paths go next to the model, not the client's working dir
             let out = if path.is_relative() {
                 r.source.parent().unwrap_or(Path::new(".")).join(path)

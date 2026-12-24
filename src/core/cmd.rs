@@ -153,6 +153,10 @@ type R<T> = Result<T, String>;
 
 fn num<T: std::str::FromStr>(t: Option<&&str>) -> R<T> {
     let t = t.ok_or("missing number")?;
+    // NaN/inf would poison poses, exports and the project file
+    if t.parse::<f64>().is_ok_and(|v| !v.is_finite()) {
+        return Err(format!("bad number '{t}'"));
+    }
     t.parse().map_err(|_| format!("bad number '{t}'"))
 }
 
@@ -191,7 +195,8 @@ fn pos(toks: &[&str]) -> R<Pos> {
         if !DIRS.contains(&w) {
             return Err(unknown(w, DIRS));
         }
-        let v: f32 = match toks.get(i + 1).and_then(|n| n.parse().ok()) {
+        let v: f32 = match toks.get(i + 1).and_then(|n| n.parse::<f32>().ok()) {
+            Some(v) if !v.is_finite() => return Err(format!("bad number '{}'", toks[i + 1])),
             Some(v) => {
                 i += 1;
                 v
