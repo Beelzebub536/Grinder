@@ -119,8 +119,15 @@ impl Grinder {
                 let path = PathBuf::from(rest.trim());
                 let mut r = rig::load_glb(&path).map_err(|e| e.to_string())?;
                 let side = project::sidecar_path(&path);
-                let mut p = if side.exists() {
-                    Project::load(&side).map_err(|e| format!("bad {}: {e}", side.display()))?
+                // older versions saved next to the model
+                let legacy = path.with_extension("grinder.json");
+                let src = if side.exists() {
+                    Some(&side)
+                } else {
+                    Some(&legacy).filter(|l| l.exists())
+                };
+                let mut p = if let Some(src) = src {
+                    Project::load(src).map_err(|e| format!("bad {}: {e}", src.display()))?
                 } else {
                     Project::default()
                 };
@@ -158,7 +165,6 @@ impl Grinder {
                     Ok(s)
                 })
             }
-            "builtin" => Err("builtin model not bundled yet — load a rigged humanoid .glb".into()),
             "info" => self.with(|p| {
                 p.rig.as_ref().ok_or("no rig loaded — call rig first")?;
                 Ok(Self::summary(p))
@@ -187,7 +193,7 @@ impl Grinder {
                 Self::save(p)?;
                 Ok(Self::summary(p))
             }),
-            o => Err(cmd::unknown(o, &["load", "builtin", "map", "info"])),
+            o => Err(cmd::unknown(o, &["load", "map", "info"])),
         }
     }
 
@@ -364,12 +370,14 @@ impl Grinder {
             let mut opts = export::ExportOpts {
                 root_motion: false,
                 force: false,
+                clips_only: false,
             };
             let mut names: Option<Vec<String>> = None;
             for w in t {
                 match w {
                     "root_motion" => opts.root_motion = true,
                     "force" => opts.force = true,
+                    "clips_only" => opts.clips_only = true,
                     "all" => names = Some(p.clips.keys().cloned().collect()),
                     list => names = Some(list.split(',').map(String::from).collect()),
                 }
@@ -389,7 +397,7 @@ impl Grinder {
 #[tool_router(server_handler, vis = "pub")]
 impl Grinder {
     #[tool(
-        description = "Load a rigged humanoid GLB. cmd: \"load <path>\" | \"map <std>=<bone> ...\" | \"info\" | \"builtin\""
+        description = "Load a rigged humanoid GLB. cmd: \"load <path>\" | \"map <std>=<bone> ...\" | \"info\""
     )]
     pub fn rig(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
         reply(self.rig_cmd(&a.cmd))
@@ -427,7 +435,7 @@ impl Grinder {
     }
 
     #[tool(
-        description = "Write GLB (model + clips, in place). cmd: \"<path> [all|clip,names] [root_motion] [force]\""
+        description = "Write GLB (model + clips, in place). cmd: \"<path>.glb [all|clip,names] [root_motion] [clips_only] [force]\""
     )]
     pub fn export(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
         reply(self.export_cmd(&a.cmd))

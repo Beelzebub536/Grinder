@@ -53,6 +53,7 @@ fn golden_clips_export() {
             ExportOpts {
                 root_motion: false,
                 force: true,
+                clips_only: false,
             },
         )
         .unwrap();

@@ -32,8 +32,37 @@ impl Clone for Project {
     }
 }
 
+/// Project files live in the user's data folder, not next to the model (where a game would ship them).
 pub fn sidecar_path(glb: &Path) -> PathBuf {
-    glb.with_extension("grinder.json")
+    let canon = glb.canonicalize().unwrap_or_else(|_| glb.to_path_buf());
+    let h = canon
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x100000001b3)
+        });
+    let stem = glb
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    data_dir().join(format!("{stem}-{h:016x}.json"))
+}
+
+fn data_dir() -> PathBuf {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    env("GRINDER_DATA_DIR").unwrap_or_else(|| {
+        if cfg!(windows) {
+            env("APPDATA").unwrap_or_default().join("grinder")
+        } else if cfg!(target_os = "macos") {
+            env("HOME")
+                .unwrap_or_default()
+                .join("Library/Application Support/grinder")
+        } else {
+            env("XDG_DATA_HOME")
+                .unwrap_or_else(|| env("HOME").unwrap_or_default().join(".local/share"))
+                .join("grinder")
+        }
+    })
 }
 
 impl Project {
@@ -83,6 +112,9 @@ impl Project {
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec(self)?)?;
         std::fs::rename(&tmp, path)?;

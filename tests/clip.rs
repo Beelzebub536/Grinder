@@ -112,7 +112,9 @@ fn project_save_load_round_trip() {
     p.clips.insert("t".into(), c);
     p.poses.insert("mine".into(), r.rest_pose());
     let path = sidecar_path(&r.source);
-    assert!(path.to_string_lossy().ends_with(".grinder.json"));
+    // kept out of the model's folder so it never ships with the game
+    assert_ne!(path.parent(), r.source.parent());
+    assert!(path.file_name().unwrap().to_string_lossy().starts_with("m"));
     p.save(&path).unwrap();
     let q = Project::load(&path).unwrap();
     let c2 = &q.clips["t"];

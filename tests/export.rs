@@ -24,6 +24,7 @@ fn out(name: &str) -> PathBuf {
 }
 
 const OPTS: ExportOpts = ExportOpts {
+    clips_only: false,
     root_motion: false,
     force: false,
 };
@@ -212,4 +213,33 @@ fn js_loader_accepts_export() {
     };
     assert!(run(&["node", "load.mjs", o.to_str().unwrap()]));
     assert!(run(&["node", "validate.mjs", o.to_str().unwrap()]));
+}
+
+#[test]
+fn clips_only_has_skeleton_and_animations_but_no_body() {
+    let p = proj(include_str!("golden/jab.txt"));
+    let (r, c) = (p.rig.as_ref().unwrap(), p.clip().unwrap());
+    let (full, only) = (out("full.glb"), out("only.glb"));
+    export(r, &[c], &full, OPTS).unwrap();
+    export(
+        r,
+        &[c],
+        &only,
+        ExportOpts {
+            clips_only: true,
+            ..OPTS
+        },
+    )
+    .unwrap();
+    let (_, j) = reimport(&only);
+    assert!(j["meshes"].is_null() && j["skins"].is_null() && j["materials"].is_null());
+    assert!(
+        j["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["mesh"].is_null() && n["skin"].is_null())
+    );
+    assert_eq!(j["animations"].as_array().unwrap().len(), 1);
+    assert!(std::fs::metadata(&only).unwrap().len() < std::fs::metadata(&full).unwrap().len());
 }

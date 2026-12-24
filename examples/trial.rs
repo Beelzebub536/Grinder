@@ -69,7 +69,8 @@ fn main() {
                 out.as_ref(),
                 export::ExportOpts {
                     root_motion: false,
-                    force: true
+                    force: true,
+                    clips_only: std::env::var("CLIPS_ONLY").is_ok()
                 }
             )
             .unwrap_or_else(|e| e)

@@ -111,3 +111,11 @@ fn pin_inside_key_line_explains_syntax() {
     let e = parse("f0: rfoot pin").unwrap_err();
     assert!(e.contains("rfoot pin f0-"), "{e}");
 }
+
+#[test]
+fn swapped_letters_suggest_the_right_word() {
+    assert_eq!(
+        parse("f6: rhnad at fwd 1").unwrap_err(),
+        "line 1: unknown 'rhnad' (did you mean 'rhand'?)"
+    );
+}

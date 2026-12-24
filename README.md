@@ -34,6 +34,8 @@ Use the full path to the `grinder` program you downloaded.
 
 Your model must already have a skeleton (free auto-rigging: Mesh2Motion).
 
+Grinder keeps its working notes in your user data folder (`~/.local/share/grinder`, `~/Library/Application Support/grinder` or `%APPDATA%\grinder`), never next to your model, so nothing extra ships with your game.
+
 ## What the AI sees
 
 Text and numbers, like this:
@@ -53,7 +55,7 @@ AIs that can see images can also ask for one small stick-figure sheet:
 ## In your game
 
 The exported `.glb` holds your model plus the new clips. Clips play **in place** by default (your
-game code moves the character); add `root_motion` to keep the movement. The "hit" moment of each
+game code moves the character); add `root_motion` to keep the movement. Add `clips_only` to get just the animations (e.g. 29 KB instead of 441 KB) if your game keeps clips in separate files. The "hit" moment of each
 attack is saved so you can trigger effects:
 
 | Engine | Where the hit events are |

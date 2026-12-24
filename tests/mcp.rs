@@ -94,7 +94,7 @@ fn sidecar_written_after_pose() {
     text(g.pose(Parameters(Lines {
         lines: "clip a len 4 from idle".into(),
     })));
-    let side = model.with_extension("grinder.json");
+    let side = grinder::core::project::sidecar_path(&model);
     assert!(std::fs::read_to_string(side).unwrap().contains("\"a\""));
     // reload picks the clip back up
     let g2 = Grinder::new();
@@ -160,7 +160,7 @@ fn duplicate_map_refused_and_server_survives() {
 fn stale_sidecar_is_dropped() {
     let (g, model) = loaded();
     pose(&g, "clip a len 10 from idle");
-    let side = model.with_extension("grinder.json");
+    let side = grinder::core::project::sidecar_path(&model);
     let mut j: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&side).unwrap()).unwrap();
     j["map"]["by_std"][0] = serde_json::json!(999);
@@ -190,4 +190,10 @@ fn export_needs_glb_and_allows_spaces() {
     let _ = std::fs::remove_file(&out);
     let r = text(g.export(a(&format!("{} force", out.display()))));
     assert!(r.starts_with("wrote a b.glb"), "{r}");
+}
+
+#[test]
+fn builtin_is_not_offered() {
+    let json = serde_json::to_string(&Grinder::tool_router().list_all()).unwrap();
+    assert!(!json.contains("builtin"));
 }

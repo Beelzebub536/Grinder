@@ -135,3 +135,11 @@ fn rig_without_hands_does_not_panic() {
     let c = grinder::core::clip::Clip::new("a", 4, 30);
     assert!(run(&r, &c, None, None).starts_with("ok "));
 }
+
+#[test]
+fn unrealistic_speed_warned() {
+    let o = chk(
+        "clip a len 12 from idle\nlfoot pin f0-12\nf5: rfoot at up 0.1 right 0.1\nf6: rfoot at fwd 0.6 up 0.9 right 0.1\nf6-12 hold",
+    );
+    assert!(o.contains("too fast: rfoot"), "{o}");
+}

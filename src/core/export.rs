@@ -39,6 +39,8 @@ use std::path::Path;
 pub struct ExportOpts {
     pub root_motion: bool,
     pub force: bool,
+    /// Animations + skeleton nodes only (tracks bind to nodes by name), no body.
+    pub clips_only: bool,
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -102,6 +104,34 @@ pub fn export(rig: &Rig, clips: &[&Clip], out: &Path, opts: ExportOpts) -> Resul
 
     let mut doc = rig.doc.clone();
     let mut bin = rig.bin.clone();
+    if opts.clips_only {
+        let o = doc.as_object_mut().ok_or("bad model JSON")?;
+        for k in [
+            "meshes",
+            "skins",
+            "materials",
+            "textures",
+            "images",
+            "samplers",
+            "cameras",
+            "accessors",
+            "bufferViews",
+            "animations",
+            "extensionsUsed",
+            "extensionsRequired",
+        ] {
+            o.remove(k);
+        }
+        o.insert("buffers".into(), json!([{}]));
+        for n in doc["nodes"].as_array_mut().into_iter().flatten() {
+            if let Some(n) = n.as_object_mut() {
+                for k in ["mesh", "skin", "camera"] {
+                    n.remove(k);
+                }
+            }
+        }
+        bin.clear();
+    }
     for k in ["bufferViews", "accessors", "animations"] {
         if !doc[k].is_array() {
             doc[k] = json!([])

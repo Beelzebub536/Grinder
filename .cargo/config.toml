@@ -1,0 +1,3 @@
+[env]
+# tests and cargo run keep project files inside target/, not in your real data folder
+GRINDER_DATA_DIR = { value = "target/grinder-data", relative = true }

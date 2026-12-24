@@ -126,7 +126,7 @@ pub fn run(rig: &Rig, clip: &Clip, range: Option<(u32, u32)>, only: Option<&[&st
             "timing" => {
                 let (line, warn) = timing(&ctx);
                 timing_line = line;
-                warn.into_iter().collect()
+                warn
             }
             _ => ends(&ctx),
         };
@@ -508,16 +508,18 @@ fn pop(c: &Ctx) -> Vec<String> {
 }
 
 /// Positions of the strike effector over all frames, and its name.
+fn effector_path(c: &Ctx, e: Effector) -> Option<Vec<Vec3>> {
+    let w = c.clip.weapon.as_ref();
+    (0..=c.clip.len)
+        .map(|f| match e.joint() {
+            Some(s) => c.b(s).map(|_| c.p(f, s)),
+            None => w.map(|w| ik::weapon_tip(c.rig, &c.poses[f as usize], w)),
+        })
+        .collect()
+}
+
 fn strike_path(c: &Ctx) -> (Vec<Vec3>, &'static str) {
-    let path = |e: Effector| -> Option<Vec<Vec3>> {
-        let w = c.clip.weapon.as_ref();
-        (0..=c.clip.len)
-            .map(|f| match e.joint() {
-                Some(s) => c.b(s).map(|_| c.p(f, s)),
-                None => w.map(|w| ik::weapon_tip(c.rig, &c.poses[f as usize], w)),
-            })
-            .collect()
-    };
+    let path = |e: Effector| effector_path(c, e);
     if c.clip.weapon.is_some()
         && let Some(p) = path(Effector::WeaponTip)
     {
@@ -583,14 +585,41 @@ fn arc(c: &Ctx) -> Vec<String> {
         .collect()
 }
 
-fn timing(c: &Ctx) -> (String, Option<String>) {
+/// Faster than a human can move (scaled to body size): fist ~12 m/s, foot ~16 m/s, blade tip ~60 m/s.
+fn too_fast(c: &Ctx) -> Vec<String> {
+    let k = c.h / 1.8;
+    [
+        (Effector::LHand, 12.0),
+        (Effector::RHand, 12.0),
+        (Effector::LFoot, 16.0),
+        (Effector::RFoot, 16.0),
+        (Effector::WeaponTip, 60.0),
+    ]
+    .into_iter()
+    .filter_map(|(e, cap)| {
+        let peak = speeds(c, &effector_path(c, e)?)
+            .into_iter()
+            .fold(0.0, f32::max);
+        (peak > cap * k).then(|| {
+            format!(
+                "too fast: {} {peak:.0}m/s (real max ~{:.0}) — spread the move over more frames",
+                e.name(),
+                cap * k
+            )
+        })
+    })
+    .collect()
+}
+
+fn timing(c: &Ctx) -> (String, Vec<String>) {
     let (p, _) = strike_path(c);
     let sp = speeds(c, &p);
+    let mut warn = too_fast(c);
     let Some((s0, s1, pk, peak)) = strike_window(&sp) else {
-        return (String::new(), None);
+        return (String::new(), warn);
     };
     if peak < 1.0 {
-        return (format!("timing no strike (peak {peak:.1}m/s)"), None);
+        return (format!("timing no strike (peak {peak:.1}m/s)"), warn);
     }
     let mut h = 0;
     while s1 + 1 + h < sp.len() && sp[s1 + 1 + h] < 0.1 * peak {
@@ -602,10 +631,10 @@ fn timing(c: &Ctx) -> (String, Option<String>) {
         "timing ant {ant} strike {strike} hold {h} rec {rec} peak {:.1}m/s f{pk}",
         peak
     );
-    (
-        line,
-        (strike >= ant).then(|| "weak strike: strike >= anticipation (lengthen the wind-up or make the strike shorter with ease fA-B in)".to_string()),
-    )
+    if strike >= ant {
+        warn.push("weak strike: strike >= anticipation (lengthen the wind-up or make the strike shorter with ease fA-B in)".into());
+    }
+    (line, warn)
 }
 
 fn ends(c: &Ctx) -> Vec<String> {
