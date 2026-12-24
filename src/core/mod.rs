@@ -9,5 +9,6 @@ pub mod ik;
 pub mod inspect;
 pub mod project;
 pub mod rig;
+pub mod session;
 pub mod sheet;
 pub mod skeleton;

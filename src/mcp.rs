@@ -2,7 +2,9 @@
 use crate::core::{
     apply, automap, checks, cmd, export, frame, inspect,
     project::{self, Project},
-    rig, sheet,
+    rig,
+    session::Session,
+    sheet,
     skeleton::Std,
 };
 use base64::Engine;
@@ -23,9 +25,20 @@ pub struct Lines {
     pub lines: String,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Grinder {
-    state: Arc<Mutex<Project>>,
+    state: Arc<Mutex<Session>>,
+    /// Pinged after every change so open viewers refresh.
+    changed: tokio::sync::broadcast::Sender<()>,
+}
+
+impl Default for Grinder {
+    fn default() -> Self {
+        Grinder {
+            state: Arc::default(),
+            changed: tokio::sync::broadcast::channel(16).0,
+        }
+    }
 }
 
 type R = Result<String, String>;
@@ -66,11 +79,26 @@ impl Grinder {
         Self::default()
     }
 
+    /// Shared state and change signal, for the viewer.
+    pub fn session(&self) -> (Arc<Mutex<Session>>, tokio::sync::broadcast::Sender<()>) {
+        (self.state.clone(), self.changed.clone())
+    }
+
+    /// Run an AI tool step. If it changed the project, that is one undo step and the
+    /// new AI version of the clips.
     fn with<T>(&self, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
-        let mut p = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let before = s.p.clone();
+        let snap = |p: &Project| serde_json::to_string(p).unwrap_or_default();
         // a bug must not take the whole session down
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut p)))
-            .unwrap_or_else(|_| Err("internal error (please report it); state kept".into()))
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut s.p)))
+            .unwrap_or_else(|_| Err("internal error (please report it); state kept".into()));
+        if r.is_ok() && snap(&before) != snap(&s.p) {
+            s.commit(before);
+            s.ai = s.p.clips.clone();
+            let _ = self.changed.send(());
+        }
+        r
     }
 
     fn save(p: &Project) -> Result<(), String> {
@@ -160,10 +188,12 @@ impl Grinder {
                 if let Err(e) = Self::save(&p) {
                     s += &format!("\nwarning: {e} (work won't be saved)");
                 }
-                self.with(|st| {
-                    *st = p;
-                    Ok(s)
-                })
+                self.state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .reset(p);
+                let _ = self.changed.send(());
+                Ok(s)
             }
             "info" => self.with(|p| {
                 p.rig.as_ref().ok_or("no rig loaded — call rig first")?;
