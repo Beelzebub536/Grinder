@@ -20,13 +20,13 @@ Or build it yourself with Rust: `cargo install --git https://github.com/Beelzebu
 
 Use the full path to the `grinder` program you downloaded.
 
-| App | How |
-|---|---|
-| Claude Code | `claude mcp add grinder /path/to/grinder` |
-| opencode | in `opencode.json`: `{"mcp": {"grinder": {"type": "local", "command": ["/path/to/grinder"]}}}` |
-| Codex CLI | in `~/.codex/config.toml`: `[mcp_servers.grinder]` and `command = "/path/to/grinder"` |
-| Cursor | in `.cursor/mcp.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` |
-| Gemini CLI | in `settings.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` |
+| App | How | Tested |
+|---|---|---|
+| Claude Code | `claude mcp add grinder /path/to/grinder` | ✅ |
+| opencode | `opencode mcp add grinder -- /path/to/grinder` | ✅ (even with a free model) |
+| Codex CLI | `codex mcp add grinder -- /path/to/grinder` | config checked |
+| Cursor | in `.cursor/mcp.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` | not yet |
+| Gemini CLI | in `settings.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` | not yet |
 
 ## 3. Ask for a move
 
@@ -62,7 +62,7 @@ attack is saved so you can trigger effects:
 | Godot 4 | `Armature` node → `get_meta("extras")["grinder_events"]` |
 | Blender | `Armature` object → custom property `grinder_events` |
 
-Tested with free models: three.js Xbot, Soldier and Michelle, Khronos CesiumMan and RiggedFigure, and a VRM 1.0 sample.
+Tested with free models (three.js Xbot, Soldier, Michelle; Khronos CesiumMan, RiggedFigure; a VRM 1.0 sample) and Quaternius rigs, including compressed game builds (meshopt, WebP).
 
 ## Compared to other tools
 

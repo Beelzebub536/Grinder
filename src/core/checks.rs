@@ -604,7 +604,7 @@ fn timing(c: &Ctx) -> (String, Option<String>) {
     );
     (
         line,
-        (strike >= ant).then(|| "weak strike: strike >= anticipation".to_string()),
+        (strike >= ant).then(|| "weak strike: strike >= anticipation (lengthen the wind-up or make the strike shorter with ease fA-B in)".to_string()),
     )
 }
 

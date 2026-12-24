@@ -105,3 +105,9 @@ fn comments_and_blank_lines_ignored() {
 fn cheatsheet_fits_budget() {
     assert!(CHEATSHEET.len() <= 1600, "{}", CHEATSHEET.len());
 }
+
+#[test]
+fn pin_inside_key_line_explains_syntax() {
+    let e = parse("f0: rfoot pin").unwrap_err();
+    assert!(e.contains("rfoot pin f0-"), "{e}");
+}

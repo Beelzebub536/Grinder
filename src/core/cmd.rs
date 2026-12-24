@@ -98,7 +98,8 @@ fN = POSE|fM ; fA-B hold ; del fN ; save pose NAME fN
 EFF pin fA-B   keep planted (no sliding)
 ease fA-B in|out|inout|linear|step   (in = slow start, fast end)
 event hit fN ; airborne fA-B ; weapon rhand|lhand LENGTH
-Attack: anticipation (wind-up, readable) > strike 2-4 frames @30fps > hold 2-4 frames on impact (event hit) > overshoot > recover to idle. Pin planted feet. Then run check.";
+Attack: anticipation (wind-up, readable) > strike 2-4 frames @30fps > hold 2-4 frames on impact (event hit) > overshoot > recover to idle. Pin planted feet. Then run check.
+Example jab, 30 frames: clip jab len 30 from idle ; lfoot pin f0-30 ; rfoot pin f0-30 / f8: wind-up (hands to guard, chest yaw -10) / f11: rhand at fwd 0.55 up 1.42 (scale to height) ; chest yaw 15 / f11-14 hold / f30 = idle / ease f8-11 in / event hit f11. The wind-up must be slower than the strike.";
 
 const TOP: &[&str] = &[
     "clip",
@@ -275,6 +276,9 @@ fn goal(toks: &[&str]) -> R<Vec<GoalSpec>> {
                 .collect::<R<_>>()?
         }
         _ if !goal_words().contains(&w) => return Err(unknown(w, &goal_words())),
+        "pin" | "lock" | "plant" => {
+            return Err(format!("pin is its own line, not a goal: {w} pin f0-20"));
+        }
         o => {
             return Err(unknown(
                 o,
