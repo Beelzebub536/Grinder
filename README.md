@@ -1,60 +1,81 @@
 # Grinder
 
-A small MCP server that lets any AI agent make **3D character animations** (attacks first) with few tokens.
-No GPU, no Blender: one ~7 MB Rust binary. The AI writes short goal commands, an IK solver poses the body,
-and numeric checks replace screenshots. Output is a GLB that drops into three.js, Godot and Blender.
+**Let your AI animate game characters.** Grinder is a tiny MCP server: you ask your AI for a move
+("make a right jab"), it builds the animation, checks it with numbers instead of screenshots,
+and gives you a file for three.js, Godot or Blender.
 
-> Work in progress. Plan 1 (this) is the headless core. Plan 2 adds a browser viewer for drag-to-fix editing.
+![A jab and a kick made by an AI with Grinder, on the free Xbot model](docs/media/demo.gif)
 
-## How it differs
+- **Cheap:** a whole jab took ~200 tokens of tool traffic. No screenshots needed.
+- **Light:** one ~7 MB program. No GPU, no Blender, works offline.
+- **Any AI app:** Claude Code, opencode, Codex, Cursor, Gemini CLI — anything that speaks MCP.
+- **Any humanoid rig:** Mixamo, Unreal, Blender Rigify, VRM, or your own.
 
-| Project | What it does | Grinder instead |
-|---|---|---|
-| blender-mcp | AI drives all of Blender, many screenshots | No Blender, text + numbers, optional single stick-figure image |
-| kimodo-mcp | Text-to-motion diffusion model | No GPU or model weights; the agent authors stylized game moves |
-| mixamo-mcp | Picks existing Mixamo clips | Creates new moves on your own rig |
+## 1. Install
 
-## Install
+Download the file for your system from [Releases](../../releases) and unzip it.
+Or build it yourself with Rust: `cargo install --git https://github.com/Beelzebub536/Grinder`
 
-```bash
-cargo install --git <this repo url>
-```
+## 2. Connect your AI app
 
-Then point your MCP client at the `grinder` binary (stdio):
+Use the full path to the `grinder` program you downloaded.
 
-| Client | Config |
+| App | How |
 |---|---|
 | Claude Code | `claude mcp add grinder /path/to/grinder` |
-| opencode | `opencode.json`: `{"mcp": {"grinder": {"type": "local", "command": ["/path/to/grinder"]}}}` |
-| Codex CLI | `~/.codex/config.toml`: `[mcp_servers.grinder]` then `command = "/path/to/grinder"` |
-| Cursor | `.cursor/mcp.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` |
-| Gemini CLI | `settings.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` |
+| opencode | in `opencode.json`: `{"mcp": {"grinder": {"type": "local", "command": ["/path/to/grinder"]}}}` |
+| Codex CLI | in `~/.codex/config.toml`: `[mcp_servers.grinder]` and `command = "/path/to/grinder"` |
+| Cursor | in `.cursor/mcp.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` |
+| Gemini CLI | in `settings.json`: `{"mcpServers": {"grinder": {"command": "/path/to/grinder"}}}` |
 
-## Tools
+## 3. Ask for a move
 
-Every tool takes one short string and replies in terse text (cm, degrees, failures only). All schemas together are ~800 tokens.
+> Load `C:/game/hero.glb` and make a 1-second right jab. Check it and export `hero_jab.glb`.
 
-| Tool | Example |
+Your model must already have a skeleton (free auto-rigging: Mesh2Motion).
+
+## What the AI sees
+
+Text and numbers, like this:
+
+```
+ok 8/9
+timing ant 9 strike 2 hold 4 rec 15 peak 5.2m/s f11
+clip trunk/r_forearm f6-f8 2cm
+```
+
+The 9 checks: feet sliding, going through the floor, losing balance, joints bending the wrong way,
+limbs going through the body, sudden pops, jerky swings, attack timing, and clean start/end poses.
+AIs that can see images can also ask for one small stick-figure sheet:
+
+![Stick-figure contact sheet](docs/media/contact-sheet.png)
+
+## In your game
+
+The exported `.glb` holds your model plus the new clips. Clips play **in place** by default (your
+game code moves the character); add `root_motion` to keep the movement. The "hit" moment of each
+attack is saved so you can trigger effects:
+
+| Engine | Where the hit events are |
 |---|---|
-| `rig` | `load C:/models/hero.glb` → `52 bones, mapped 21/21, height 180cm` |
-| `pose` | `f9: rhand at fwd 0.55 up 1.42 ; chest yaw 15` (full language in the tool description) |
-| `check` | `""` → `ok 9/9` + timing line, or one line per problem (slide, ground, balance, limits, clip, pop, arc, timing, ends) |
-| `inspect` | `f9,f11 rhand,com` → `f9 rhand 55,142,6 com 3,98,0` |
-| `contact_sheet` | `every 3 side` → one small PNG of stick figures (optional; for models with vision) |
-| `clip` | `list`, `use`, `delete`, `rename` |
-| `export` | `punch.glb all` → GLB with your model + clips, in place by default (`root_motion` to keep travel) |
+| three.js | `clip.userData.events` |
+| Godot 4 | `Armature` node → `get_meta("extras")["grinder_events"]` |
+| Blender | `Armature` object → custom property `grinder_events` |
 
-Any rigged humanoid works: Mixamo, Unreal, Rigify and VRM names map automatically; other rigs map by skeleton shape,
-and the agent can fix leftovers with `rig map`. Hit moments are exported as `animation.extras.events`
-(three.js: `clip.userData.events`) so your game can trigger hit-stop, shake or particles.
+Tested with free models: three.js Xbot, Soldier and Michelle, Khronos CesiumMan and RiggedFigure, and a VRM 1.0 sample.
 
-Example clips: [`tests/golden/`](tests/golden/).
+## Compared to other tools
 
-## Engine notes
+| Tool | Grinder instead |
+|---|---|
+| blender-mcp | No Blender, no screenshot loop |
+| kimodo-mcp | No GPU or AI model needed; your AI designs the move |
+| mixamo-mcp | Makes new moves instead of picking ready-made ones |
 
-- three.js: verified in CI (GLTFLoader parses clips and events; Khronos glTF-Validator: 0 errors, 0 warnings).
-- Godot 4, Blender: not checked yet.
+## Coming next
+
+A browser viewer where you drag a hand or foot to fix a pose, then send the change back to the AI.
 
 ## License
 
-MIT OR Apache-2.0, at your option.
+MIT or Apache-2.0, your choice.
