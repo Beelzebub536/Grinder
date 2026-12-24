@@ -124,9 +124,37 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
 
     let skeleton = Skeleton { bones, root_world };
     let rest = skeleton.world(&skeleton.rest_rot(), None);
-    let (lo, hi) = rest.iter().fold((f32::MAX, f32::MIN), |(lo, hi), m| {
+    let (mut lo, mut hi) = rest.iter().fold((f32::MAX, f32::MIN), |(lo, hi), m| {
         (lo.min(m.translation.y), hi.max(m.translation.y))
     });
+    // joints miss the top of the head on rigs without a head-end bone: also measure the skinned mesh bounds,
+    // taken to world through the bind matrix of the skin's first joint
+    let bin_ref = g.blob.as_deref();
+    if let (Some(ibm0), Some(b0)) = (
+        skin.reader(|_| bin_ref)
+            .read_inverse_bind_matrices()
+            .and_then(|mut m| m.next()),
+        bone_of(joints[0]),
+    ) {
+        let bind = rest[b0] * Affine3A::from_mat4(glam::Mat4::from_cols_array_2d(&ibm0));
+        for node in doc
+            .nodes()
+            .filter(|n| n.skin().map(|s| s.index()) == Some(skin.index()))
+        {
+            for prim in node.mesh().iter().flat_map(|m| m.primitives()) {
+                let bb = prim.bounding_box();
+                for i in 0..8 {
+                    let c = Vec3::new(
+                        [bb.min[0], bb.max[0]][i & 1],
+                        [bb.min[1], bb.max[1]][(i >> 1) & 1],
+                        [bb.min[2], bb.max[2]][i >> 2],
+                    );
+                    let y = bind.transform_point3(c).y;
+                    (lo, hi) = (lo.min(y), hi.max(y));
+                }
+            }
+        }
+    }
     // keep the raw JSON so unknown extensions (VRM, materials) survive export
     let json: serde_json::Value = if bytes.starts_with(b"glTF") && bytes.len() >= 20 {
         let n = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;

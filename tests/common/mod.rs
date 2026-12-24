@@ -21,6 +21,8 @@ pub struct Opts {
     pub extra_joints: usize,
     /// Parent node rotated 180° about Y (character faces -Z).
     pub flipped: bool,
+    /// Drop the head_end joint and make the mesh reach the head top instead.
+    pub no_head_end: bool,
 }
 
 impl Default for Opts {
@@ -32,6 +34,7 @@ impl Default for Opts {
             toes: true,
             extra_joints: 0,
             flipped: false,
+            no_head_end: false,
         }
     }
 }
@@ -172,7 +175,7 @@ pub fn build_test_humanoid(naming: Naming, scale: f32) -> Vec<u8> {
 pub fn build(o: Opts) -> Vec<u8> {
     let joints: Vec<_> = J
         .iter()
-        .filter(|j| o.toes || !j.0.ends_with("_toe"))
+        .filter(|j| (o.toes || !j.0.ends_with("_toe")) && !(o.no_head_end && j.0 == "head_end"))
         .collect();
     let idx_of = |orig: usize| joints.iter().position(|j| std::ptr::eq(*j, &J[orig]));
     let k = 1.0 / o.scale;
@@ -228,7 +231,8 @@ pub fn build(o: Opts) -> Vec<u8> {
     let njoints = joints.len() + o.extra_joints;
 
     // mesh: one triangle bound to hips
-    let pos: Vec<f32> = vec![0.0, 0.9, 0.0, 0.1, 1.0, 0.0, -0.1, 1.0, 0.0];
+    let top = if o.no_head_end { 1.8 } else { 1.0 };
+    let pos: Vec<f32> = vec![0.0, 0.9, 0.0, 0.1, top, 0.0, -0.1, top, 0.0];
     let (po, pl) = push(&mut bin, bytemuck(&pos));
     let jts: Vec<u8> = vec![0; 12];
     let (jo, jl) = push(&mut bin, &jts);
@@ -265,7 +269,7 @@ pub fn build(o: Opts) -> Vec<u8> {
             {"buffer": 0, "byteOffset": io2, "byteLength": il2}
         ],
         "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [-0.1, 0.9, 0.0], "max": [0.1, 1.0, 0.0]},
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [-0.1, 0.9, 0.0], "max": [0.1, top, 0.0]},
             {"bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4"},
             {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
             {"bufferView": 3, "componentType": 5126, "count": njoints, "type": "MAT4"}

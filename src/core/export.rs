@@ -201,6 +201,42 @@ pub fn export(rig: &Rig, clips: &[&Clip], out: &Path, opts: ExportOpts) -> Resul
         }
         doc["animations"].as_array_mut().unwrap().push(anim);
     }
+    // Godot and Blender drop animation extras but keep node extras: copy events onto the skeleton's top node
+    let mut top = rig.bone_node[0];
+    let parent_of = |n: usize| {
+        doc["nodes"].as_array().and_then(|ns| {
+            ns.iter().position(|p| {
+                p["children"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|x| x.as_u64() == Some(n as u64)))
+            })
+        })
+    };
+    while let Some(p) = parent_of(top) {
+        top = p
+    }
+    let all: serde_json::Map<String, Value> = clips
+        .iter()
+        .filter(|c| !c.events.is_empty())
+        .map(|c| {
+            (
+                c.name.clone(),
+                json!(
+                    c.events
+                        .iter()
+                        .map(|(n, f)| json!({"name": n, "time": *f as f64 / c.fps as f64}))
+                        .collect::<Vec<_>>()
+                ),
+            )
+        })
+        .collect();
+    if !all.is_empty() {
+        let node = &mut doc["nodes"][top];
+        if !node["extras"].is_object() {
+            node["extras"] = json!({})
+        }
+        node["extras"]["grinder_events"] = Value::Object(all);
+    }
     while !bin.len().is_multiple_of(4) {
         bin.push(0)
     }

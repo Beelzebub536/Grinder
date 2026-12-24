@@ -52,3 +52,13 @@ fn parents_precede_children() {
     }
     assert_eq!(r.skeleton.bones[0].name, "hips");
 }
+
+#[test]
+fn height_uses_mesh_when_no_head_end_bone() {
+    let r = load(Opts {
+        no_head_end: true,
+        ..Opts::default()
+    });
+    assert_eq!(r.skeleton.bones.len(), 23);
+    assert!((r.height - 1.80).abs() < 0.01, "{}", r.height);
+}

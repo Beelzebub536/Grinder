@@ -458,10 +458,13 @@ fn self_clip(c: &Ctx) -> Vec<String> {
             if adjacent(segs[i].0, segs[j].0) {
                 continue;
             }
+            // forearms touch when both hands hold one grip
+            let grip = segs[i].0.ends_with("forearm") && segs[j].0.ends_with("forearm");
             let rr = (segs[i].3 + segs[j].3) * c.h;
             let hits: Vec<(u32, f32)> = c
                 .frames
                 .iter()
+                .filter(|&&f| !(grip && c.p(f, LHand).distance(c.p(f, RHand)) < 0.12 * c.h))
                 .map(|&f| {
                     let ((a1, b1), (a2, b2)) = (ends(f, &segs[i]), ends(f, &segs[j]));
                     (f, rr - seg_dist(a1, b1, a2, b2))

@@ -1,8 +1,8 @@
 # right jab, 30 frames @30fps, feet planted
 clip jab len 30 from idle
 lfoot pin f0-30 ; rfoot pin f0-30
-f8: rhand at fwd 0.25 up 1.38 right 0.18 ; lhand at fwd 0.3 up 1.42 left 0.12 ; relbow aim down ; lelbow aim down ; chest yaw -10
-f11: rhand at fwd 0.55 up 1.42 right 0.06 ; lhand at fwd 0.3 up 1.42 left 0.12 ; lelbow aim down ; chest yaw 15 ; hips yaw 8
+f8: rhand at fwd 0.25 up 1.38 right 0.18 ; lhand at fwd 0.32 up 1.42 left 0.17 ; relbow aim down ; lelbow aim down ; chest yaw -10
+f11: rhand at fwd 0.55 up 1.42 right 0.06 ; lhand at fwd 0.32 up 1.42 left 0.17 ; lelbow aim down ; chest yaw 15 ; hips yaw 8
 f11-14 hold
 f30 = idle
 ease f8-11 in
