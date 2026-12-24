@@ -75,7 +75,7 @@ pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
         skeleton, map: Mapping::default(), frame: CharFrame::default(), height: hi - lo,
         source: path.to_path_buf(), doc: json, bin, bone_node: order,
     };
-    rig.map = crate::core::automap::automap(&rig.skeleton, &rig.doc);
+    rig.map = crate::core::automap::automap(&rig.skeleton, &rig.doc, &rig.bone_node);
     rig.frame = crate::core::frame::detect(&rig.rest_world(), &rig.map);
     Ok(rig)
 }
