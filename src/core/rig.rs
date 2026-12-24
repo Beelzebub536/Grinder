@@ -1,0 +1,81 @@
+use crate::core::automap::Mapping;
+use crate::core::frame::CharFrame;
+use crate::core::skeleton::{Bone, Skeleton, Transform};
+use anyhow::{Context, bail};
+use glam::{Affine3A, Quat, Vec3};
+use std::path::{Path, PathBuf};
+
+const MAX_FILE: u64 = 256 * 1024 * 1024;
+const MAX_BONES: usize = 1024;
+
+pub struct Rig {
+    pub skeleton: Skeleton,
+    pub map: Mapping,
+    pub frame: CharFrame,
+    pub height: f32,
+    pub source: PathBuf,
+    pub doc: serde_json::Value,
+    pub bin: Vec<u8>,
+    pub bone_node: Vec<usize>,
+}
+
+impl Rig {
+    pub fn rest_world(&self) -> Vec<Affine3A> { self.skeleton.world(&self.skeleton.rest_rot(), None) }
+}
+
+pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
+    let size = std::fs::metadata(path).with_context(|| format!("can't read {}", path.display()))?.len();
+    if size > MAX_FILE { bail!("file too large ({} MiB, max 256)", size >> 20); }
+    let bytes = std::fs::read(path)?;
+    let g = gltf::Gltf::from_slice(&bytes).context("not a valid glTF/GLB file")?;
+    let doc = &g.document;
+
+    let skin = doc.skins().max_by_key(|s| s.joints().count())
+        .context("model has no skeleton — rig it first (e.g. Mesh2Motion)")?;
+    let joints: Vec<usize> = skin.joints().map(|n| n.index()).collect();
+    if joints.len() > MAX_BONES { bail!("too many bones ({}, max {MAX_BONES})", joints.len()); }
+
+    let n = doc.nodes().count();
+    let mut parent = vec![None; n];
+    for node in doc.nodes() { for c in node.children() { parent[c.index()] = Some(node.index()); } }
+    let local: Vec<Transform> = doc.nodes().map(|node| {
+        let (t, r, s) = node.transform().decomposed();
+        Transform { t: Vec3::from(t), r: Quat::from_array(r).normalize(), s: Vec3::from(s) }
+    }).collect();
+    let world_of = |mut i: usize| {
+        let mut m = Affine3A::IDENTITY;
+        loop {
+            m = local[i].to_affine() * m;
+            match parent[i] { Some(p) => i = p, None => return m }
+        }
+    };
+    let depth = |mut i: usize| { let mut d = 0; while let Some(p) = parent[i] { d += 1; i = p; } d };
+
+    // parent-first order: sort skin joints by depth in the node tree
+    let mut order = joints.clone();
+    order.sort_by_key(|&j| (depth(j), j));
+    let bone_of = |node: usize| order.iter().position(|&j| j == node);
+    let bones: Vec<Bone> = order.iter().map(|&j| {
+        let mut p = parent[j];
+        while let Some(pi) = p { if bone_of(pi).is_some() { break } p = parent[pi]; }
+        Bone {
+            name: doc.nodes().nth(j).and_then(|n| n.name().map(String::from)).unwrap_or_else(|| format!("node{j}")),
+            parent: p.and_then(bone_of),
+            rest: local[j],
+        }
+    }).collect();
+    let root_world = parent[order[0]].map_or(Affine3A::IDENTITY, world_of);
+
+    let skeleton = Skeleton { bones, root_world };
+    let rest = skeleton.world(&skeleton.rest_rot(), None);
+    let (lo, hi) = rest.iter().fold((f32::MAX, f32::MIN), |(lo, hi), m| (lo.min(m.translation.y), hi.max(m.translation.y)));
+    let json = serde_json::to_value(g.document.clone().into_json())?;
+    let bin = g.blob.clone().context("only .glb files with embedded data are supported")?;
+    let mut rig = Rig {
+        skeleton, map: Mapping::default(), frame: CharFrame::default(), height: hi - lo,
+        source: path.to_path_buf(), doc: json, bin, bone_node: order,
+    };
+    rig.map = crate::core::automap::automap(&rig.skeleton, &rig.doc);
+    rig.frame = crate::core::frame::detect(&rig.rest_world(), &rig.map);
+    Ok(rig)
+}
