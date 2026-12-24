@@ -76,6 +76,18 @@ fn frames(s: &str) -> Result<Vec<u32>, String> {
     Ok(out)
 }
 
+/// The bundled CC0 mannequin, copied to the data folder so it has a real path (exports and the viewer need one).
+fn builtin_path() -> Result<PathBuf, String> {
+    const MANNEQUIN: &[u8] = include_bytes!("../assets/mannequin.glb");
+    let p = project::data_dir().join("builtin").join("mannequin.glb");
+    if std::fs::read(&p).ok().as_deref() != Some(MANNEQUIN) {
+        std::fs::create_dir_all(p.parent().unwrap())
+            .map_err(|e| format!("can't write {}: {e}", p.display()))?;
+        std::fs::write(&p, MANNEQUIN).map_err(|e| format!("can't write {}: {e}", p.display()))?;
+    }
+    Ok(p)
+}
+
 impl Grinder {
     pub fn new() -> Self {
         Self::default()
@@ -145,8 +157,12 @@ impl Grinder {
     fn rig_cmd(&self, cmd: &str) -> R {
         let (verb, rest) = cmd.trim().split_once(' ').unwrap_or((cmd.trim(), ""));
         match verb {
-            "load" => {
-                let path = PathBuf::from(rest.trim());
+            "load" | "builtin" => {
+                let path = if verb == "builtin" {
+                    builtin_path()?
+                } else {
+                    PathBuf::from(rest.trim())
+                };
                 let mut r = rig::load_glb(&path).map_err(|e| e.to_string())?;
                 let side = project::sidecar_path(&path);
                 // older versions saved next to the model
@@ -225,7 +241,7 @@ impl Grinder {
                 Self::save(p)?;
                 Ok(Self::summary(p))
             }),
-            o => Err(cmd::unknown(o, &["load", "map", "info"])),
+            o => Err(cmd::unknown(o, &["load", "builtin", "map", "info"])),
         }
     }
 
@@ -429,7 +445,7 @@ impl Grinder {
 #[tool_router(server_handler, vis = "pub")]
 impl Grinder {
     #[tool(
-        description = "Load a rigged humanoid GLB. cmd: \"load <path>\" | \"map <std>=<bone> ...\" | \"info\""
+        description = "Load a rigged humanoid GLB. cmd: \"load <path>\" | \"builtin\" (free mannequin) | \"map <std>=<bone> ...\" | \"info\""
     )]
     pub fn rig(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
         reply(self.rig_cmd(&a.cmd))

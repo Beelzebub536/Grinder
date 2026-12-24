@@ -22,7 +22,12 @@ fn a(s: &str) -> Parameters<Arg> {
 fn session() -> (usize, String, Vec<String>) {
     let g = Grinder::new();
     let model = write_tmp(build(Opts::default()));
-    let out = model.with_file_name("jab_out.glb");
+    // unique per call: tests run in parallel
+    let out_name = format!(
+        "{}_jab_out.glb",
+        model.file_stem().unwrap().to_string_lossy()
+    );
+    let out = model.with_file_name(&out_name);
     let _ = std::fs::remove_file(&out);
     let jab = include_str!("golden/jab.txt");
     let calls: Vec<(String, String)> = vec![
@@ -30,7 +35,7 @@ fn session() -> (usize, String, Vec<String>) {
         ("pose".into(), jab.into()),
         ("check".into(), String::new()),
         ("inspect".into(), "f8,f11 rhand,lhand".into()),
-        ("export".into(), "jab_out.glb".into()),
+        ("export".into(), out_name.clone()),
     ];
     let mut replies = vec![];
     let mut chars = 0;
@@ -57,7 +62,7 @@ fn full_session_jab() {
     }
     assert!(check.starts_with("ok 9/9"), "{check}");
     assert!(
-        replies[4].starts_with("wrote jab_out.glb"),
+        replies[4].starts_with("wrote ") && replies[4].contains("_jab_out.glb"),
         "{}",
         replies[4]
     );
@@ -193,7 +198,9 @@ fn export_needs_glb_and_allows_spaces() {
 }
 
 #[test]
-fn builtin_is_not_offered() {
-    let json = serde_json::to_string(&Grinder::tool_router().list_all()).unwrap();
-    assert!(!json.contains("builtin"));
+fn builtin_loads_mannequin() {
+    let g = Grinder::new();
+    let r = text(g.rig(a("builtin")));
+    assert!(r.starts_with("65 bones, mapped 21/21, height 183cm"), "{r}");
+    assert!(pose(&g, "clip a len 10 from idle").starts_with("ok"));
 }

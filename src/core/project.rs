@@ -48,7 +48,7 @@ pub fn sidecar_path(glb: &Path) -> PathBuf {
     data_dir().join(format!("{stem}-{h:016x}.json"))
 }
 
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
     env("GRINDER_DATA_DIR").unwrap_or_else(|| {
         if cfg!(windows) {
