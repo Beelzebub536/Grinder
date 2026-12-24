@@ -30,6 +30,7 @@ pub struct Grinder {
     state: Arc<Mutex<Session>>,
     /// Pinged after every change so open viewers refresh.
     changed: tokio::sync::broadcast::Sender<()>,
+    viewer_url: Arc<tokio::sync::OnceCell<String>>,
 }
 
 impl Default for Grinder {
@@ -37,6 +38,7 @@ impl Default for Grinder {
         Grinder {
             state: Arc::default(),
             changed: tokio::sync::broadcast::channel(16).0,
+            viewer_url: Arc::default(),
         }
     }
 }
@@ -462,6 +464,47 @@ impl Grinder {
     )]
     pub fn contact_sheet(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
         self.sheet_cmd(&a.cmd).unwrap_or_else(|e| reply(Err(e)))
+    }
+
+    #[tool(
+        description = "Open the viewer: a browser page where the user watches clips, fixes poses and sends you notes. Returns a link to give the user."
+    )]
+    pub async fn viewer(&self) -> CallToolResult {
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .p
+            .rig
+            .is_none()
+        {
+            return reply(Err("no rig loaded — call rig first".into()));
+        }
+        let (state, changed) = self.session();
+        let url = self
+            .viewer_url
+            .get_or_try_init(|| crate::viewer::start(state, changed))
+            .await;
+        reply(
+            url.map(|u| format!("open {u}"))
+                .map_err(|e| format!("can't start viewer: {e}")),
+        )
+    }
+
+    #[tool(
+        description = "Read the fixes and notes the user sent from the viewer (then clears them)."
+    )]
+    pub fn feedback(&self) -> CallToolResult {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let items = std::mem::take(&mut s.inbox);
+        if items.is_empty() {
+            return reply(Ok(
+                "no feedback yet — the user sends fixes from the viewer".into()
+            ));
+        }
+        drop(s);
+        let _ = self.changed.send(());
+        reply(Ok(items.join("\n")))
     }
 
     #[tool(
