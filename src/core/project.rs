@@ -35,8 +35,8 @@ impl Project {
         let (h, f) = (rig.height, &rig.frame);
         let mk = |goals: &[Goal]| ik::solve(rig, &rig.rest_pose(), goals, None).0;
         let idle = mk(&[
-            Goal::At(Effector::LHand, f.to_world(0.0, 0.50 * h, -0.12 * h)),
-            Goal::At(Effector::RHand, f.to_world(0.0, 0.50 * h, 0.12 * h)),
+            Goal::At(Effector::LHand, f.to_world(0.0, 0.50 * h, -0.15 * h)),
+            Goal::At(Effector::RHand, f.to_world(0.0, 0.50 * h, 0.15 * h)),
             Goal::Pole(Std::LForeArm, -f.fwd), Goal::Pole(Std::RForeArm, -f.fwd),
         ]);
         let guard = mk(&[

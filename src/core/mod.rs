@@ -1,5 +1,6 @@
 pub mod apply;
 pub mod automap;
+pub mod checks;
 pub mod clip;
 pub mod cmd;
 pub mod export;
