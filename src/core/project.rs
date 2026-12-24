@@ -21,14 +21,25 @@ pub struct Project {
 impl Clone for Project {
     /// The rig is shared read-only data; clones (for all-or-nothing edits) don't own it.
     fn clone(&self) -> Self {
-        Project { rig: None, rig_path: self.rig_path.clone(), map: self.map.clone(), clips: self.clips.clone(), current: self.current.clone(), poses: self.poses.clone() }
+        Project {
+            rig: None,
+            rig_path: self.rig_path.clone(),
+            map: self.map.clone(),
+            clips: self.clips.clone(),
+            current: self.current.clone(),
+            poses: self.poses.clone(),
+        }
     }
 }
 
-pub fn sidecar_path(glb: &Path) -> PathBuf { glb.with_extension("grinder.json") }
+pub fn sidecar_path(glb: &Path) -> PathBuf {
+    glb.with_extension("grinder.json")
+}
 
 impl Project {
-    pub fn clip(&self) -> Option<&Clip> { self.current.as_ref().and_then(|c| self.clips.get(c)) }
+    pub fn clip(&self) -> Option<&Clip> {
+        self.current.as_ref().and_then(|c| self.clips.get(c))
+    }
 
     /// Built-in poses scaled to the rig: `idle` (arms down) and `guard` (fists up).
     pub fn builtin_poses(rig: &Rig) -> BTreeMap<String, Pose> {
@@ -37,19 +48,25 @@ impl Project {
         let idle = mk(&[
             Goal::At(Effector::LHand, f.to_world(0.0, 0.50 * h, -0.15 * h)),
             Goal::At(Effector::RHand, f.to_world(0.0, 0.50 * h, 0.15 * h)),
-            Goal::Pole(Std::LForeArm, -f.fwd), Goal::Pole(Std::RForeArm, -f.fwd),
+            Goal::Pole(Std::LForeArm, -f.fwd),
+            Goal::Pole(Std::RForeArm, -f.fwd),
         ]);
         let guard = mk(&[
             Goal::At(Effector::RHand, f.to_world(0.15 * h, 0.80 * h, 0.07 * h)),
             Goal::At(Effector::LHand, f.to_world(0.20 * h, 0.82 * h, -0.06 * h)),
-            Goal::Pole(Std::LForeArm, -f.up), Goal::Pole(Std::RForeArm, -f.up),
+            Goal::Pole(Std::LForeArm, -f.up),
+            Goal::Pole(Std::RForeArm, -f.up),
         ]);
         BTreeMap::from([("idle".to_string(), idle), ("guard".to_string(), guard)])
     }
 
     /// Named pose: user-saved first, then built-in.
     pub fn pose(&self, name: &str) -> Option<Pose> {
-        self.poses.get(name).cloned().or_else(|| self.rig.as_ref().and_then(|r| Self::builtin_poses(r).remove(name)))
+        self.poses.get(name).cloned().or_else(|| {
+            self.rig
+                .as_ref()
+                .and_then(|r| Self::builtin_poses(r).remove(name))
+        })
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
@@ -59,5 +76,7 @@ impl Project {
         Ok(())
     }
 
-    pub fn load(path: &Path) -> anyhow::Result<Project> { Ok(serde_json::from_slice(&std::fs::read(path)?)?) }
+    pub fn load(path: &Path) -> anyhow::Result<Project> {
+        Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    }
 }

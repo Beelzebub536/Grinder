@@ -1,5 +1,10 @@
 //! MCP tools: each takes one string so schemas stay tiny (spec §8).
-use crate::core::{apply, automap, checks, cmd, export, frame, inspect, project::{self, Project}, rig, sheet, skeleton::Std};
+use crate::core::{
+    apply, automap, checks, cmd, export, frame, inspect,
+    project::{self, Project},
+    rig, sheet,
+    skeleton::Std,
+};
 use base64::Engine;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -9,28 +14,47 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct Arg { pub cmd: String }
+pub struct Arg {
+    pub cmd: String,
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct Lines { pub lines: String }
+pub struct Lines {
+    pub lines: String,
+}
 
 #[derive(Clone, Default)]
-pub struct Grinder { state: Arc<Mutex<Project>> }
+pub struct Grinder {
+    state: Arc<Mutex<Project>>,
+}
 
 type R = Result<String, String>;
 
 fn reply(r: R) -> CallToolResult {
-    CallToolResult::success(vec![ContentBlock::text(r.unwrap_or_else(|e| format!("error: {e}")))])
+    CallToolResult::success(vec![ContentBlock::text(
+        r.unwrap_or_else(|e| format!("error: {e}")),
+    )])
 }
 
 /// "f9,f12,f0-4" → frames
 fn frames(s: &str) -> Result<Vec<u32>, String> {
     let mut out = vec![];
     for part in s.split(',').filter(|p| !p.is_empty()) {
-        let p = part.strip_prefix('f').ok_or_else(|| format!("bad frame '{part}' (use fN or fA-B)"))?;
+        let p = part
+            .strip_prefix('f')
+            .ok_or_else(|| format!("bad frame '{part}' (use fN or fA-B)"))?;
         let bad = || format!("bad frame '{part}'");
         match p.split_once('-') {
-            Some((a, b)) => { let (a, b): (u32, u32) = (a.parse().map_err(|_| bad())?, b.trim_start_matches('f').parse().map_err(|_| bad())?); out.extend(a..=b) }
+            Some((a, b)) => {
+                let (a, b): (u32, u32) = (
+                    a.parse().map_err(|_| bad())?,
+                    b.trim_start_matches('f').parse().map_err(|_| bad())?,
+                );
+                if b < a || b - a > 3600 {
+                    return Err(format!("bad range '{part}' (max 3600 frames)"));
+                }
+                out.extend(a..=b)
+            }
             None => out.push(p.parse().map_err(|_| bad())?),
         }
     }
@@ -38,7 +62,9 @@ fn frames(s: &str) -> Result<Vec<u32>, String> {
 }
 
 impl Grinder {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     fn with<T>(&self, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
         let mut p = self.state.lock().map_err(|_| "internal state poisoned")?;
@@ -47,15 +73,37 @@ impl Grinder {
 
     fn save(p: &Project) -> Result<(), String> {
         let r = p.rig.as_ref().ok_or("no rig")?;
-        p.save(&project::sidecar_path(&r.source)).map_err(|e| format!("can't save project: {e}"))
+        p.save(&project::sidecar_path(&r.source))
+            .map_err(|e| format!("can't save project: {e}"))
     }
 
     fn summary(p: &Project) -> String {
         let r = p.rig.as_ref().unwrap();
-        let mut s = format!("{} bones, mapped {}/21, height {}cm", r.skeleton.bones.len(), 21 - r.map.unmapped().len(), (r.height * 100.0).round());
-        if !p.clips.is_empty() { s += &format!("\nclips: {}", p.clips.keys().cloned().collect::<Vec<_>>().join(" ")) }
+        let mut s = format!(
+            "{} bones, mapped {}/21, height {}cm",
+            r.skeleton.bones.len(),
+            21 - r.map.unmapped().len(),
+            (r.height * 100.0).round()
+        );
+        if !p.clips.is_empty() {
+            s += &format!(
+                "\nclips: {}",
+                p.clips.keys().cloned().collect::<Vec<_>>().join(" ")
+            )
+        }
         let d = automap::describe_unmapped(r);
-        if !d.is_empty() { s += &format!("\nunmapped: {}\n{}map with: rig map <std>=<bone>", r.map.unmapped().iter().map(|s| s.name()).collect::<Vec<_>>().join(" "), d) }
+        if !d.is_empty() {
+            s += &format!(
+                "\nunmapped: {}\n{}map with: rig map <std>=<bone>",
+                r.map
+                    .unmapped()
+                    .iter()
+                    .map(|s| s.name())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                d
+            )
+        }
         s
     }
 
@@ -66,24 +114,44 @@ impl Grinder {
                 let path = PathBuf::from(rest.trim());
                 let mut r = rig::load_glb(&path).map_err(|e| e.to_string())?;
                 let side = project::sidecar_path(&path);
-                let mut p = if side.exists() { Project::load(&side).map_err(|e| format!("bad {}: {e}", side.display()))? } else { Project::default() };
-                if let Some(m) = p.map.take() { r.map = m; r.frame = frame::detect(&r.rest_world(), &r.map); }
+                let mut p = if side.exists() {
+                    Project::load(&side).map_err(|e| format!("bad {}: {e}", side.display()))?
+                } else {
+                    Project::default()
+                };
+                if let Some(m) = p.map.take() {
+                    r.map = m;
+                    r.frame = frame::detect(&r.rest_world(), &r.map);
+                }
                 p.map = Some(r.map.clone());
                 p.rig_path = Some(path);
                 p.rig = Some(r);
                 let s = Self::summary(&p);
                 Self::save(&p)?;
-                self.with(|st| { *st = p; Ok(s) })
+                self.with(|st| {
+                    *st = p;
+                    Ok(s)
+                })
             }
             "builtin" => Err("builtin model not bundled yet — load a rigged humanoid .glb".into()),
-            "info" => self.with(|p| { p.rig.as_ref().ok_or("no rig loaded — call rig first")?; Ok(Self::summary(p)) }),
+            "info" => self.with(|p| {
+                p.rig.as_ref().ok_or("no rig loaded — call rig first")?;
+                Ok(Self::summary(p))
+            }),
             "map" => self.with(|p| {
                 let r = p.rig.as_mut().ok_or("no rig loaded — call rig first")?;
                 for pair in rest.split_whitespace() {
-                    let (s, b) = pair.split_once('=').ok_or_else(|| format!("bad '{pair}' (use std=bone)"))?;
-                    let s = Std::parse(s).ok_or_else(|| cmd::unknown(s, &Std::ALL.map(|s| s.name())))?;
-                    let names: Vec<&str> = r.skeleton.bones.iter().map(|b| b.name.as_str()).collect();
-                    let bi = names.iter().position(|n| *n == b).ok_or_else(|| cmd::unknown(b, &names))?;
+                    let (s, b) = pair
+                        .split_once('=')
+                        .ok_or_else(|| format!("bad '{pair}' (use std=bone)"))?;
+                    let s = Std::parse(s)
+                        .ok_or_else(|| cmd::unknown(s, &Std::ALL.map(|s| s.name())))?;
+                    let names: Vec<&str> =
+                        r.skeleton.bones.iter().map(|b| b.name.as_str()).collect();
+                    let bi = names
+                        .iter()
+                        .position(|n| *n == b)
+                        .ok_or_else(|| cmd::unknown(b, &names))?;
                     r.map.set(s, bi);
                 }
                 r.frame = frame::detect(&r.rest_world(), &r.map);
@@ -102,32 +170,76 @@ impl Grinder {
             let get = |i: usize| t.get(i).copied().ok_or("missing clip name");
             match t.first().copied().unwrap_or("list") {
                 "list" => {}
-                "use" => { let n = get(1)?; if !p.clips.contains_key(n) { return Err(format!("no clip '{n}'")) } p.current = Some(n.into()) }
-                "delete" => { let n = get(1)?; p.clips.remove(n).ok_or_else(|| format!("no clip '{n}'"))?; if p.current.as_deref() == Some(n) { p.current = None } }
+                "use" => {
+                    let n = get(1)?;
+                    if !p.clips.contains_key(n) {
+                        return Err(format!("no clip '{n}'"));
+                    }
+                    p.current = Some(n.into())
+                }
+                "delete" => {
+                    let n = get(1)?;
+                    p.clips.remove(n).ok_or_else(|| format!("no clip '{n}'"))?;
+                    if p.current.as_deref() == Some(n) {
+                        p.current = None
+                    }
+                }
                 "rename" => {
                     let (a, b) = (get(1)?, get(2)?);
                     let mut c = p.clips.remove(a).ok_or_else(|| format!("no clip '{a}'"))?;
                     c.name = b.into();
                     p.clips.insert(b.into(), c);
-                    if p.current.as_deref() == Some(a) { p.current = Some(b.into()) }
+                    if p.current.as_deref() == Some(a) {
+                        p.current = Some(b.into())
+                    }
                 }
                 o => return Err(cmd::unknown(o, &["list", "use", "delete", "rename"])),
             }
             Self::save(p)?;
-            if p.clips.is_empty() { return Ok("no clips — start with pose: clip <name> len <n>".into()) }
-            Ok(p.clips.values().map(|c| format!("{}{} {}f@{} keys:{}", if p.current.as_deref() == Some(&c.name) { "*" } else { "" }, c.name, c.len, c.fps,
-                c.keys.keys().map(|k| k.to_string()).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join("\n"))
+            if p.clips.is_empty() {
+                return Ok("no clips — start with pose: clip <name> len <n>".into());
+            }
+            Ok(p.clips
+                .values()
+                .map(|c| {
+                    format!(
+                        "{}{} {}f@{} keys:{}",
+                        if p.current.as_deref() == Some(&c.name) {
+                            "*"
+                        } else {
+                            ""
+                        },
+                        c.name,
+                        c.len,
+                        c.fps,
+                        c.keys
+                            .keys()
+                            .map(|k| k.to_string())
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
         })
     }
 
     fn pose_cmd(&self, lines: &str) -> R {
         let cmds = cmd::parse(lines)?;
-        self.with(|p| { let r = apply::apply(p, cmds)?; Self::save(p)?; Ok(r) })
+        self.with(|p| {
+            let r = apply::apply(p, cmds)?;
+            Self::save(p)?;
+            Ok(r)
+        })
     }
 
     fn need(p: &Project) -> Result<(&rig::Rig, &crate::core::clip::Clip), String> {
         let r = p.rig.as_ref().ok_or("no rig loaded — call rig first")?;
-        Ok((r, p.clip().ok_or("no clip — start with pose: clip <name> len <n>")?))
+        Ok((
+            r,
+            p.clip()
+                .ok_or("no clip — start with pose: clip <name> len <n>")?,
+        ))
     }
 
     fn check_cmd(&self, c: &str) -> R {
@@ -140,7 +252,9 @@ impl Grinder {
                     range = Some((*f.first().unwrap(), *f.last().unwrap()));
                 } else {
                     let names: Vec<&str> = t.split(',').collect();
-                    if let Some(bad) = names.iter().find(|n| !checks::NAMES.contains(n)) { return Err(cmd::unknown(bad, &checks::NAMES)) }
+                    if let Some(bad) = names.iter().find(|n| !checks::NAMES.contains(n)) {
+                        return Err(cmd::unknown(bad, &checks::NAMES));
+                    }
                     only = Some(names);
                 }
             }
@@ -153,7 +267,10 @@ impl Grinder {
             let (r, clip) = Self::need(p)?;
             let mut t = c.split_whitespace();
             let fs = frames(t.next().ok_or("give frames, e.g. f9,f12")?)?;
-            let what: Vec<String> = t.next().map(|w| w.split(',').map(String::from).collect()).unwrap_or_default();
+            let what: Vec<String> = t
+                .next()
+                .map(|w| w.split(',').map(String::from).collect())
+                .unwrap_or_default();
             inspect::inspect(r, clip, &fs, &what)
         })
     }
@@ -163,13 +280,31 @@ impl Grinder {
             let (r, clip) = Self::need(p)?;
             let t: Vec<&str> = c.split_whitespace().collect();
             let (fs, rest) = match t.first() {
-                Some(&"every") => { let n: u32 = t.get(1).and_then(|n| n.parse().ok()).filter(|n| *n > 0).ok_or("every needs a number")?; ((0..=clip.len).step_by(n as usize).collect(), &t[2..]) }
+                Some(&"every") => {
+                    let n: u32 = t
+                        .get(1)
+                        .and_then(|n| n.parse().ok())
+                        .filter(|n| *n > 0)
+                        .ok_or("every needs a number")?;
+                    ((0..=clip.len).step_by(n as usize).collect(), &t[2..])
+                }
                 Some(f) => (frames(f)?, &t[1..]),
                 None => return Err("give frames (f0,f3) or every N".into()),
             };
-            let view = match rest.first().copied().unwrap_or("side") { "side" => sheet::View::Side, "front" => sheet::View::Front, "top" => sheet::View::Top, o => return Err(cmd::unknown(o, &["side", "front", "top"])) };
+            let view = match rest.first().copied().unwrap_or("side") {
+                "side" => sheet::View::Side,
+                "front" => sheet::View::Front,
+                "top" => sheet::View::Top,
+                o => return Err(cmd::unknown(o, &["side", "front", "top"])),
+            };
             let (png, cap) = sheet::contact_sheet(r, clip, &fs, view)?;
-            Ok(CallToolResult::success(vec![ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png"), ContentBlock::text(cap)]))
+            Ok(CallToolResult::success(vec![
+                ContentBlock::image(
+                    base64::engine::general_purpose::STANDARD.encode(png),
+                    "image/png",
+                ),
+                ContentBlock::text(cap),
+            ]))
         })
     }
 
@@ -177,16 +312,36 @@ impl Grinder {
         self.with(|p| {
             let r = p.rig.as_ref().ok_or("no rig loaded — call rig first")?;
             let mut t = c.split_whitespace();
-            let path = PathBuf::from(t.next().ok_or("give an output path, e.g. export punch.glb")?);
+            let path = PathBuf::from(
+                t.next()
+                    .ok_or("give an output path, e.g. export punch.glb")?,
+            );
             // relative paths go next to the model, not the client's working dir
-            let out = if path.is_relative() { r.source.parent().unwrap_or(Path::new(".")).join(path) } else { path };
-            let mut opts = export::ExportOpts { root_motion: false, force: false };
+            let out = if path.is_relative() {
+                r.source.parent().unwrap_or(Path::new(".")).join(path)
+            } else {
+                path
+            };
+            let mut opts = export::ExportOpts {
+                root_motion: false,
+                force: false,
+            };
             let mut names: Option<Vec<String>> = None;
             for w in t {
-                match w { "root_motion" => opts.root_motion = true, "force" => opts.force = true, "all" => names = Some(p.clips.keys().cloned().collect()), list => names = Some(list.split(',').map(String::from).collect()) }
+                match w {
+                    "root_motion" => opts.root_motion = true,
+                    "force" => opts.force = true,
+                    "all" => names = Some(p.clips.keys().cloned().collect()),
+                    list => names = Some(list.split(',').map(String::from).collect()),
+                }
             }
-            let names = names.or_else(|| p.current.clone().map(|c| vec![c])).ok_or("no clip to export")?;
-            let clips = names.iter().map(|n| p.clips.get(n).ok_or_else(|| format!("no clip '{n}'"))).collect::<Result<Vec<_>, _>>()?;
+            let names = names
+                .or_else(|| p.current.clone().map(|c| vec![c]))
+                .ok_or("no clip to export")?;
+            let clips = names
+                .iter()
+                .map(|n| p.clips.get(n).ok_or_else(|| format!("no clip '{n}'")))
+                .collect::<Result<Vec<_>, _>>()?;
             export::export(r, &clips, &out, opts)
         })
     }
@@ -194,26 +349,48 @@ impl Grinder {
 
 #[tool_router(server_handler, vis = "pub")]
 impl Grinder {
-    #[tool(description = "Load a rigged humanoid GLB. cmd: \"load <path>\" | \"map <std>=<bone> ...\" | \"info\" | \"builtin\"")]
-    pub fn rig(&self, Parameters(a): Parameters<Arg>) -> CallToolResult { reply(self.rig_cmd(&a.cmd)) }
+    #[tool(
+        description = "Load a rigged humanoid GLB. cmd: \"load <path>\" | \"map <std>=<bone> ...\" | \"info\" | \"builtin\""
+    )]
+    pub fn rig(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
+        reply(self.rig_cmd(&a.cmd))
+    }
 
-    #[tool(description = "Manage clips. cmd: \"list\" | \"use <name>\" | \"delete <name>\" | \"rename <a> <b>\"")]
-    pub fn clip(&self, Parameters(a): Parameters<Arg>) -> CallToolResult { reply(self.clip_cmd(&a.cmd)) }
+    #[tool(
+        description = "Manage clips. cmd: \"list\" | \"use <name>\" | \"delete <name>\" | \"rename <a> <b>\""
+    )]
+    pub fn clip(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
+        reply(self.clip_cmd(&a.cmd))
+    }
 
     #[tool(description = cmd::CHEATSHEET)]
-    pub fn pose(&self, Parameters(a): Parameters<Lines>) -> CallToolResult { reply(self.pose_cmd(&a.lines)) }
+    pub fn pose(&self, Parameters(a): Parameters<Lines>) -> CallToolResult {
+        reply(self.pose_cmd(&a.lines))
+    }
 
-    #[tool(description = "Check current clip, prints failures only. cmd: \"[fA-B] [slide,ground,balance,limits,clip,pop,arc,timing,ends]\" or \"\"")]
-    pub fn check(&self, Parameters(a): Parameters<Arg>) -> CallToolResult { reply(self.check_cmd(&a.cmd)) }
+    #[tool(
+        description = "Check current clip, prints failures only. cmd: \"[fA-B] [slide,ground,balance,limits,clip,pop,arc,timing,ends]\" or \"\""
+    )]
+    pub fn check(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
+        reply(self.check_cmd(&a.cmd))
+    }
 
     #[tool(description = "Joint positions in cm fwd,up,right. cmd: \"f9,f12 rhand,lfoot,com\"")]
-    pub fn inspect(&self, Parameters(a): Parameters<Arg>) -> CallToolResult { reply(self.inspect_cmd(&a.cmd)) }
+    pub fn inspect(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
+        reply(self.inspect_cmd(&a.cmd))
+    }
 
-    #[tool(description = "One PNG of stick figures (optional, needs image support). cmd: \"f0,f3,f6 side\" or \"every 3 front\"; views side|front|top")]
+    #[tool(
+        description = "One PNG of stick figures (optional, needs image support). cmd: \"f0,f3,f6 side\" or \"every 3 front\"; views side|front|top"
+    )]
     pub fn contact_sheet(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
         self.sheet_cmd(&a.cmd).unwrap_or_else(|e| reply(Err(e)))
     }
 
-    #[tool(description = "Write GLB (model + clips, in place). cmd: \"<path> [all|clip,names] [root_motion] [force]\"")]
-    pub fn export(&self, Parameters(a): Parameters<Arg>) -> CallToolResult { reply(self.export_cmd(&a.cmd)) }
+    #[tool(
+        description = "Write GLB (model + clips, in place). cmd: \"<path> [all|clip,names] [root_motion] [force]\""
+    )]
+    pub fn export(&self, Parameters(a): Parameters<Arg>) -> CallToolResult {
+        reply(self.export_cmd(&a.cmd))
+    }
 }

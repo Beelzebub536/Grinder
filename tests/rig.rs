@@ -11,26 +11,44 @@ fn loads_fixture_bones_and_height() {
 
 #[test]
 fn scaled_armature_height_in_meters() {
-    let r = load(Opts { naming: Naming::Mixamo, scale: 0.01, ..Opts::default() });
+    let r = load(Opts {
+        naming: Naming::Mixamo,
+        scale: 0.01,
+        ..Opts::default()
+    });
     assert!((r.height - 1.80).abs() < 0.01, "{}", r.height);
 }
 
 #[test]
 fn rejects_model_without_skin() {
-    let e = load_glb(&write_tmp(build(Opts { skin: false, ..Opts::default() }))).err().unwrap().to_string();
+    let e = load_glb(&write_tmp(build(Opts {
+        skin: false,
+        ..Opts::default()
+    })))
+    .err()
+    .unwrap()
+    .to_string();
     assert!(e.contains("no skeleton"), "{e}");
 }
 
 #[test]
 fn rejects_too_many_bones() {
-    assert!(load_glb(&write_tmp(build(Opts { extra_joints: 1001, ..Opts::default() }))).is_err());
+    assert!(
+        load_glb(&write_tmp(build(Opts {
+            extra_joints: 1001,
+            ..Opts::default()
+        })))
+        .is_err()
+    );
 }
 
 #[test]
 fn parents_precede_children() {
     let r = load(Opts::default());
     for (i, b) in r.skeleton.bones.iter().enumerate() {
-        if let Some(p) = b.parent { assert!(p < i) }
+        if let Some(p) = b.parent {
+            assert!(p < i)
+        }
     }
     assert_eq!(r.skeleton.bones[0].name, "hips");
 }

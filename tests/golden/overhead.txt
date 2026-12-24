@@ -1,0 +1,10 @@
+# two-handed overhead weapon swing, 36 frames @30fps
+clip overhead len 36 from idle
+weapon rhand 0.9
+lfoot pin f0-36 ; rfoot pin f0-36
+f12: rhand at fwd 0.05 up 1.75 right 0.15 ; lhand at fwd 0.1 up 1.68 left 0.15 ; relbow aim right up ; lelbow aim left up ; weapon aim back up ; chest pitch 8
+f17: weapon_tip at fwd 1.0 up 0.5 ; weapon aim fwd down ; lhand at fwd 0.3 up 1.2 left 0.03 ; lelbow aim left ; relbow aim right ; chest pitch -18 ; hips move down 0.05
+f17-20 hold
+f36 = idle
+ease f12-17 in
+event hit f17

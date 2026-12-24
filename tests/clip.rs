@@ -7,7 +7,13 @@ use grinder::core::project::*;
 use grinder::core::rig::Rig;
 use grinder::core::skeleton::{Pose, Std};
 
-fn key(p: Pose) -> Key { Key { pose: p, goals: vec![], edited: false } }
+fn key(p: Pose) -> Key {
+    Key {
+        pose: p,
+        goals: vec![],
+        edited: false,
+    }
+}
 
 /// Keys at f0 (rest) and f10 (r_upperarm yawed 90° about up, in local terms).
 fn arm_clip(r: &Rig, ease: Ease) -> (Clip, usize) {
@@ -21,7 +27,9 @@ fn arm_clip(r: &Rig, ease: Ease) -> (Clip, usize) {
     (c, b)
 }
 
-fn angle(r: &Rig, p: &Pose, b: usize) -> f32 { r.rest_pose().rot[b].angle_between(p.rot[b]).to_degrees() }
+fn angle(r: &Rig, p: &Pose, b: usize) -> f32 {
+    r.rest_pose().rot[b].angle_between(p.rot[b]).to_degrees()
+}
 
 #[test]
 fn sample_holds_before_first_and_after_last_key() {
@@ -64,10 +72,19 @@ fn pinned_foot_does_not_slide_between_keys() {
     p1.hips_t += r.frame.dir(0.2, -0.05, 0.0); // stays within leg reach
     c.keys.insert(0, key(r.rest_pose()));
     c.keys.insert(10, key(p1));
-    c.pins.push(Pin { eff: Effector::LFoot, from: 0, to: 10 });
-    let f0 = c.effector_pos(&r, &c.sample(&r, 0), Effector::LFoot).unwrap();
+    c.pins.push(Pin {
+        eff: Effector::LFoot,
+        from: 0,
+        to: 10,
+    });
+    let f0 = c
+        .effector_pos(&r, &c.sample(&r, 0), Effector::LFoot)
+        .unwrap();
     for f in 0..=10 {
-        let d = c.effector_pos(&r, &c.sample(&r, f), Effector::LFoot).unwrap().distance(f0);
+        let d = c
+            .effector_pos(&r, &c.sample(&r, f), Effector::LFoot)
+            .unwrap()
+            .distance(f0);
         assert!(d < 0.001, "f{f} drift {d}");
     }
 }
@@ -86,7 +103,11 @@ fn project_save_load_round_trip() {
     let r = load(Opts::default());
     let (mut c, _) = arm_clip(&r, Ease::In);
     c.events.push(("hit".into(), 9));
-    c.pins.push(Pin { eff: Effector::RFoot, from: 0, to: 10 });
+    c.pins.push(Pin {
+        eff: Effector::RFoot,
+        from: 0,
+        to: 10,
+    });
     let mut p = Project::default();
     p.clips.insert("t".into(), c);
     p.poses.insert("mine".into(), r.rest_pose());
@@ -95,7 +116,10 @@ fn project_save_load_round_trip() {
     p.save(&path).unwrap();
     let q = Project::load(&path).unwrap();
     let c2 = &q.clips["t"];
-    assert_eq!((c2.events[0].1, c2.pins.len(), c2.eases[&0]), (9, 1, Ease::In));
+    assert_eq!(
+        (c2.events[0].1, c2.pins.len(), c2.eases[&0]),
+        (9, 1, Ease::In)
+    );
     assert!(q.poses.contains_key("mine"));
 }
 
@@ -103,7 +127,9 @@ fn project_save_load_round_trip() {
 fn builtin_idle_hands_at_half_height() {
     let r = load(Opts::default());
     let idle = &Project::builtin_poses(&r)["idle"];
-    let p: Vec3 = r.world(idle)[r.map.get(Std::RHand).unwrap()].translation.into();
+    let p: Vec3 = r.world(idle)[r.map.get(Std::RHand).unwrap()]
+        .translation
+        .into();
     let up = r.frame.from_world(p).1;
     assert!((up - 0.5 * r.height).abs() < 0.04, "{up}");
 }
