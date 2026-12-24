@@ -45,11 +45,24 @@ impl Project {
     pub fn builtin_poses(rig: &Rig) -> BTreeMap<String, Pose> {
         let (h, f) = (rig.height, &rig.frame);
         let mk = |goals: &[Goal]| ik::solve(rig, &rig.rest_pose(), goals, None).0;
+        // arms hang relaxed: hands a little in front of the shoulders, elbows out and slightly back
+        let rest = rig.rest_world();
+        let sh = |s: Std| {
+            rig.map
+                .get(s)
+                .map_or(0.0, |b| f.from_world(rest[b].translation.into()).0)
+        };
         let idle = mk(&[
-            Goal::At(Effector::LHand, f.to_world(0.0, 0.50 * h, -0.15 * h)),
-            Goal::At(Effector::RHand, f.to_world(0.0, 0.50 * h, 0.15 * h)),
-            Goal::Pole(Std::LForeArm, -f.fwd),
-            Goal::Pole(Std::RForeArm, -f.fwd),
+            Goal::At(
+                Effector::LHand,
+                f.to_world(sh(Std::LUpperArm) + 0.04 * h, 0.49 * h, -0.15 * h),
+            ),
+            Goal::At(
+                Effector::RHand,
+                f.to_world(sh(Std::RUpperArm) + 0.04 * h, 0.49 * h, 0.15 * h),
+            ),
+            Goal::Pole(Std::LForeArm, -f.right - f.fwd * 0.5),
+            Goal::Pole(Std::RForeArm, f.right - f.fwd * 0.5),
         ]);
         let guard = mk(&[
             Goal::At(Effector::RHand, f.to_world(0.15 * h, 0.80 * h, 0.07 * h)),

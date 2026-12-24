@@ -124,12 +124,19 @@ fn project_save_load_round_trip() {
 }
 
 #[test]
-fn builtin_idle_hands_at_half_height() {
+fn builtin_idle_arms_hang_relaxed() {
     let r = load(Opts::default());
     let idle = &Project::builtin_poses(&r)["idle"];
-    let p: Vec3 = r.world(idle)[r.map.get(Std::RHand).unwrap()]
-        .translation
-        .into();
-    let up = r.frame.from_world(p).1;
-    assert!((up - 0.5 * r.height).abs() < 0.04, "{up}");
+    let w = r.world(idle);
+    let at = |s: Std| {
+        r.frame
+            .from_world(w[r.map.get(s).unwrap()].translation.into())
+    };
+    let (hand, elbow) = (at(Std::RHand), at(Std::RForeArm));
+    assert!(hand.1 < 0.55 * r.height, "hand up {}", hand.1);
+    // hands not behind the body, elbows not pulled back
+    assert!(
+        hand.0 >= 0.0 && elbow.0 > -0.03,
+        "hand {hand:?} elbow {elbow:?}"
+    );
 }
