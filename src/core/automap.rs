@@ -117,7 +117,7 @@ fn by_position(sk: &Skeleton, m: &mut Mapping) {
     let right = fwd.cross(Vec3::Y);
     let side_r = |i: usize| (pos[i] - pos[hips]).dot(right);
 
-    let mut put = |m: &mut Mapping, s: Std, b: Option<usize>| if m.get(s).is_none() && let Some(b) = b { m.set(s, b) };
+    let put = |m: &mut Mapping, s: Std, b: Option<usize>| if m.get(s).is_none() && let Some(b) = b { m.set(s, b) };
     put(m, Hips, Some(hips));
     for c in &leg_chains {
         let Some(s) = limb_start(c) else { continue };

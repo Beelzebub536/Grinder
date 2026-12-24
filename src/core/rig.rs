@@ -1,6 +1,6 @@
 use crate::core::automap::Mapping;
 use crate::core::frame::CharFrame;
-use crate::core::skeleton::{Bone, Skeleton, Transform};
+use crate::core::skeleton::{Bone, Pose, Skeleton, Transform};
 use anyhow::{Context, bail};
 use glam::{Affine3A, Quat, Vec3};
 use std::path::{Path, PathBuf};
@@ -21,6 +21,10 @@ pub struct Rig {
 
 impl Rig {
     pub fn rest_world(&self) -> Vec<Affine3A> { self.skeleton.world(&self.skeleton.rest_rot(), None) }
+    /// Hips bone index (bone 0 when unmapped: the skeleton root).
+    pub fn hips(&self) -> usize { self.map.get(crate::core::skeleton::Std::Hips).unwrap_or(0) }
+    pub fn rest_pose(&self) -> Pose { Pose { rot: self.skeleton.rest_rot(), hips_t: self.skeleton.bones[self.hips()].rest.t } }
+    pub fn world(&self, p: &Pose) -> Vec<Affine3A> { self.skeleton.world(&p.rot, Some((self.hips(), p.hips_t))) }
 }
 
 pub fn load_glb(path: &Path) -> anyhow::Result<Rig> {
