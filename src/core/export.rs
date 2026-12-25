@@ -286,7 +286,8 @@ pub fn export(rig: &Rig, clips: &[&Clip], out: &Path, opts: ExportOpts) -> Resul
     let glb = pack_glb(&json, &bin);
     std::fs::write(out, &glb).map_err(|e| format!("can't write {fname}: {e}"))?;
     Ok(format!(
-        "wrote {fname} {} clips {}KB",
+        "wrote {} {} clips {}KB",
+        out.display(),
         clips.len(),
         glb.len().div_ceil(1024)
     ))

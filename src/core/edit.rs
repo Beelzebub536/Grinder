@@ -8,20 +8,6 @@ use crate::core::skeleton::{Pose, Std};
 use glam::{Quat, Vec3};
 use serde_json::{Value, json};
 
-fn in_clip(clip: &Clip, f: u32) -> Result<(), String> {
-    if f > clip.len {
-        Err(format!("f{f} past clip end (len {})", clip.len))
-    } else {
-        Ok(())
-    }
-}
-
-fn pinned(clip: &Clip, e: Effector, f: u32) -> bool {
-    clip.pins
-        .iter()
-        .any(|p| p.eff == e && (p.from..=p.to).contains(&f))
-}
-
 /// Move one effector to `target` (world). Grounded or pinned feet and pinned hands stay put;
 /// with `balance`, the hips shift so the body stays over its feet.
 pub fn drag(
@@ -32,7 +18,13 @@ pub fn drag(
     target: Vec3,
     balance: bool,
 ) -> Result<Pose, String> {
-    in_clip(clip, f)?;
+    clip.check_frame(f)?;
+    if target.distance(rig.frame.origin) > 10.0 * rig.height {
+        return Err("target is too far from the character".into());
+    }
+    if clip.pinned(eff, f) {
+        return Err(format!("{} is pinned here — unpin it first", eff.name()));
+    }
     let start = clip.sample(rig, f);
     if clip.effector_pos(rig, &start, eff).is_none() {
         return Err(format!("{} is not on this rig", eff.name()));
@@ -52,7 +44,7 @@ pub fn drag(
         let p: Vec3 = w[b].translation.into();
         let grounded = matches!(e, Effector::LFoot | Effector::RFoot)
             && up(p) <= up(rest[b].translation.into()) + 0.02;
-        if e != eff && (grounded || pinned(clip, e, f)) {
+        if e != eff && (grounded || clip.pinned(e, f)) {
             goals.push(Goal::At(e, p));
         }
     }
@@ -79,30 +71,22 @@ pub fn drag(
 
 /// Store a viewer-made pose as the key at `f`.
 pub fn set_key(clip: &mut Clip, f: u32, pose: Pose) {
-    let k = clip.keys.entry(f).or_insert(Key {
-        pose: pose.clone(),
-        goals: vec![],
-        edited: true,
-    });
-    k.pose = pose;
-    k.edited = true;
-    if k.goals.last().map(String::as_str) != Some("edited in viewer") {
-        k.goals.push("edited in viewer".into());
-    }
+    clip.keys.insert(f, Key { pose, edited: true });
 }
 
 /// Pose at `f` with one bone's local rotation replaced (rotate gizmo).
 pub fn rotate(rig: &Rig, clip: &Clip, f: u32, std: Std, local: Quat) -> Result<Pose, String> {
-    in_clip(clip, f)?;
+    clip.check_frame(f)?;
     let b = rig
         .map
         .get(std)
         .ok_or_else(|| format!("{} is not on this rig", std.name()))?;
-    if !local.is_finite() || local.length() < 1e-6 {
-        return Err("bad rotation".into());
-    }
+    let q = glam::Vec4::from(local)
+        .try_normalize()
+        .map(Quat::from_vec4)
+        .ok_or("bad rotation")?;
     let mut p = clip.sample(rig, f);
-    p.rot[b] = local.normalize();
+    p.rot[b] = q;
     Ok(p)
 }
 
@@ -120,7 +104,7 @@ pub fn toggle_pin(clip: &mut Clip, eff: Effector) {
 }
 
 pub fn retime(clip: &mut Clip, from: u32, to: u32) -> Result<(), String> {
-    in_clip(clip, to)?;
+    clip.check_frame(to)?;
     if from == to {
         return Ok(());
     }
@@ -173,13 +157,15 @@ pub fn diff(rig: &Rig, ai: Option<&Clip>, cur: &Clip, f: u32) -> String {
     ] {
         let Some(b) = rig.map.get(s) else { continue };
         // compare against the parent, so a hand carried by a moved arm doesn't count as turned
-        let (local_axis, ang) = (now.rot[b] * was.rot[b].inverse()).to_axis_angle();
+        let d = now.rot[b] * was.rot[b].inverse();
+        // q and -q are the same turn; take the short way round
+        let (local_axis, ang) = if d.w < 0.0 { -d } else { d }.to_axis_angle();
         let parent = rig.skeleton.bones[b]
             .parent
             .map_or(rot(&rig.skeleton.root_world), |p| rot(&wn[p]));
         let axis = parent * local_axis;
         let deg = ang.to_degrees();
-        if deg > 8.0 && deg < 352.0 {
+        if deg > 8.0 {
             // small-angle split onto the character's axes, same signs as the yaw/pitch/roll commands
             let c = |v: Vec3| (axis.dot(v) * deg).round() as i32;
             let fr = &rig.frame;

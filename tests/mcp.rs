@@ -1,5 +1,6 @@
 mod common;
 use common::*;
+use grinder::core::skeleton::Std;
 use grinder::mcp::{Arg, Grinder, Lines};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
@@ -151,6 +152,8 @@ fn nan_and_inf_rejected() {
     pose(&g, "clip a len 10");
     assert!(pose(&g, "f5: hips at up NaN").starts_with("error: "));
     assert!(pose(&g, "f5: hips yaw inf").starts_with("error: "));
+    // would overflow to infinity and save as null
+    assert!(pose(&g, "f5: hips move up 3e38").starts_with("error: "));
 }
 
 #[test]
@@ -173,6 +176,9 @@ fn stale_sidecar_is_dropped() {
     let g2 = Grinder::new();
     let r = text(g2.rig(a(&format!("load {}", model.display()))));
     assert!(r.contains("doesn't match this model"), "{r}");
+    // the old work is kept, not overwritten
+    let bak = std::fs::read_to_string(side.with_extension("json.bak")).unwrap();
+    assert!(bak.contains(r#""a":"#), "{bak}");
     pose(&g2, "clip b len 4");
     assert!(text(g2.check(a(""))).starts_with("ok "));
 }
@@ -194,7 +200,13 @@ fn export_needs_glb_and_allows_spaces() {
     let out = dir.join("a b.glb");
     let _ = std::fs::remove_file(&out);
     let r = text(g.export(a(&format!("{} force", out.display()))));
-    assert!(r.starts_with("wrote a b.glb"), "{r}");
+    assert!(
+        r.starts_with("wrote ") && r.contains("a b.glb 1 clips"),
+        "{r}"
+    );
+    // lowercase İ is longer than İ: the .glb search must not cut inside a character
+    let r = text(g.export(a(&format!("{} force", dir.join("İ.glb").display()))));
+    assert!(r.starts_with("wrote "), "{r}");
 }
 
 #[test]
@@ -203,4 +215,65 @@ fn builtin_loads_mannequin() {
     let r = text(g.rig(a("builtin")));
     assert!(r.starts_with("65 bones, mapped 21/21, height 183cm"), "{r}");
     assert!(pose(&g, "clip a len 10 from idle").starts_with("ok"));
+}
+
+#[test]
+fn failed_map_changes_nothing() {
+    let (g, _) = loaded();
+    let l_toe = || {
+        let s = g.session().0;
+        let s = s.lock().unwrap();
+        s.p.rig.as_ref().unwrap().map.get(Std::LToe)
+    };
+    let before = l_toe();
+    // first pair is fine, second is a typo: nothing may stick
+    let r = text(g.rig(a("map l_toe=head_end r_toe=nope")));
+    assert!(r.starts_with("error: "), "{r}");
+    assert_eq!(l_toe(), before);
+}
+
+#[test]
+fn check_range_order_does_not_matter() {
+    let (g, _) = loaded();
+    pose(&g, "clip a len 10 from idle\nf5: hips move down 0.5");
+    let fwd = text(g.check(a("f0-10 ground")));
+    assert!(fwd.contains("ground lfoot"), "{fwd}");
+    assert_eq!(text(g.check(a("f10,f0 ground"))), fwd);
+}
+
+#[test]
+fn pinned_goal_warns_and_clear_removes() {
+    let (g, _) = loaded();
+    let r = pose(
+        &g,
+        "clip a len 10 from idle\nlfoot pin f0-10\nf5: lfoot at fwd 0.5 up 0.5",
+    );
+    assert!(r.contains("lfoot is pinned at f5"), "{r}");
+    pose(&g, "event hit f8\nclear events\nevent hit f5\nclear pins");
+    let s = g.session().0;
+    let s = s.lock().unwrap();
+    let c = s.p.clip().unwrap();
+    assert_eq!(c.events, vec![("hit".to_string(), 5)]);
+    assert!(c.pins.is_empty());
+}
+
+#[test]
+fn short_spine_rig_exports_clean() {
+    let g = Grinder::new();
+    let model = write_tmp(build(Opts {
+        no_chest: true,
+        ..Opts::default()
+    }));
+    let r = text(g.rig(a(&format!("load {}", model.display()))));
+    assert!(r.contains("mapped 20/21"), "{r}");
+    for out in [
+        pose(&g, include_str!("golden/jab.txt")),
+        text(g.check(a(""))),
+        text(g.export(a(&format!(
+            "{}_out.glb force",
+            model.file_stem().unwrap().to_string_lossy()
+        )))),
+    ] {
+        assert!(!out.contains("internal error"), "{out}");
+    }
 }

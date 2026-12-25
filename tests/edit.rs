@@ -174,3 +174,32 @@ fn diff_reports_only_turned_joints_not_carried_ones() {
     set_key(&mut edited, 5, turned);
     assert!(diff(r, Some(c), &edited, 5).contains("chest turned"));
 }
+
+#[test]
+fn diff_turn_angle_ignores_quaternion_sign() {
+    let p = proj(Opts::default(), "clip a len 10 from idle");
+    let (r, c) = (p.rig.as_ref().unwrap(), p.clip().unwrap());
+    let was = c.sample(r, 5).rot[r.map.get(Std::Chest).unwrap()];
+    // the same 20° turn, stored as the negated quaternion
+    let q = -(Quat::from_rotation_y(20f32.to_radians()) * was);
+    let mut edited = c.clone();
+    set_key(&mut edited, 5, rotate(r, c, 5, Std::Chest, q).unwrap());
+    let d = diff(r, Some(c), &edited, 5);
+    let line = d.lines().find(|l| l.contains("chest turned")).expect(&d);
+    let max = line
+        .split_whitespace()
+        .filter_map(|w| w.parse::<i32>().ok())
+        .map(i32::abs)
+        .max()
+        .unwrap();
+    assert!((15..=25).contains(&max), "{line}");
+}
+
+#[test]
+fn pinned_limb_cannot_be_dragged() {
+    let p = proj(Opts::default(), "clip a len 10 from idle\nrhand pin f0-10");
+    let (r, c) = (p.rig.as_ref().unwrap(), p.clip().unwrap());
+    let t = r.frame.to_world(0.4, 1.3, 0.2);
+    let e = drag(r, c, 5, Effector::RHand, t, false).unwrap_err();
+    assert!(e.contains("pinned"), "{e}");
+}

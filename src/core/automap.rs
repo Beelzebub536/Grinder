@@ -276,8 +276,10 @@ fn by_position(sk: &Skeleton, m: &mut Mapping) {
     let side_r = |i: usize| (pos[i] - pos[hips]).dot(right);
 
     let put = |m: &mut Mapping, s: Std, b: Option<usize>| {
+        // one bone per slot: a short spine must not map one bone to both spine and chest
         if m.get(s).is_none()
             && let Some(b) = b
+            && m.std_of(b).is_none()
         {
             m.set(s, b)
         }

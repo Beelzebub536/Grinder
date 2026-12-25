@@ -1,5 +1,5 @@
 use crate::core::clip::{Clip, Key, Pin};
-use crate::core::cmd::{Axis, Cmd, GoalSpec, Pos, PoseRef};
+use crate::core::cmd::{Axis, Clear, Cmd, GoalSpec, Pos, PoseRef};
 use crate::core::ik::{self, Goal};
 use crate::core::project::Project;
 use crate::core::rig::Rig;
@@ -8,14 +8,15 @@ use std::collections::BTreeMap;
 
 /// Apply commands all-or-nothing. Ok = "ok <n> keys" + warning lines; Err leaves the project untouched.
 pub fn apply(project: &mut Project, cmds: Vec<Cmd>) -> Result<String, String> {
-    let rig = project.rig.take().ok_or("no rig loaded — call rig first")?;
+    let rig = project
+        .rig
+        .as_ref()
+        .ok_or("no rig loaded — call rig first")?;
     let mut p = project.clone();
-    let res = run(&mut p, &rig, cmds);
-    if res.is_ok() {
-        *project = p
-    }
-    project.rig = Some(rig);
-    res
+    let res = run(&mut p, rig, cmds)?;
+    p.rig = project.rig.take();
+    *project = p;
+    Ok(res)
 }
 
 fn lookup(p: &Project, rig: &Rig, name: &str) -> Result<Pose, String> {
@@ -24,14 +25,6 @@ fn lookup(p: &Project, rig: &Rig, name: &str) -> Result<Pose, String> {
         .cloned()
         .or_else(|| Project::builtin_poses(rig).remove(name))
         .ok_or_else(|| format!("unknown pose '{name}'"))
-}
-
-fn check(c: &Clip, f: u32) -> Result<(), String> {
-    if f > c.len {
-        Err(format!("f{f} past clip end (len {})", c.len))
-    } else {
-        Ok(())
-    }
 }
 
 fn run(p: &mut Project, rig: &Rig, cmds: Vec<Cmd>) -> Result<String, String> {
@@ -54,7 +47,6 @@ fn run(p: &mut Project, rig: &Rig, cmds: Vec<Cmd>) -> Result<String, String> {
                         k,
                         Key {
                             pose: pose.clone(),
-                            goals: vec![format!("= {from}")],
                             edited: false,
                         },
                     );
@@ -81,8 +73,8 @@ fn run(p: &mut Project, rig: &Rig, cmds: Vec<Cmd>) -> Result<String, String> {
             .ok_or("no clip — start with: clip <name> len <n>")?;
         match cmd {
             Cmd::NewClip { .. } => unreachable!(),
-            Cmd::KeyGoals { frame, goals, text } => {
-                check(c, frame)?;
+            Cmd::KeyGoals { frame, goals } => {
+                c.check_frame(frame)?;
                 let start = c
                     .keys
                     .get(&frame)
@@ -90,6 +82,14 @@ fn run(p: &mut Project, rig: &Rig, cmds: Vec<Cmd>) -> Result<String, String> {
                 let mut rots: BTreeMap<usize, [f32; 3]> = BTreeMap::new();
                 let mut gs = vec![];
                 for g in goals {
+                    if let GoalSpec::At(e, _) | GoalSpec::Move(e, _) = g
+                        && c.pinned(e, frame)
+                    {
+                        warn.push(format!(
+                            "{} is pinned at f{frame}, so this goal has no effect (clear pins, then pin again)",
+                            e.name()
+                        ));
+                    }
                     gs.push(match g {
                         GoalSpec::At(e, q) => Goal::At(e, f.to_world(q.fwd, q.up, q.right)),
                         GoalSpec::Move(e, q) => {
@@ -118,40 +118,35 @@ fn run(p: &mut Project, rig: &Rig, cmds: Vec<Cmd>) -> Result<String, String> {
                 );
                 let (pose, w) = ik::solve(rig, &start, &gs, c.weapon.as_ref());
                 warn.extend(w.into_iter().map(|w| format!("{w} at f{frame}")));
-                let k = c.keys.entry(frame).or_insert(Key {
-                    pose: pose.clone(),
-                    goals: vec![],
-                    edited: false,
-                });
-                k.pose = pose;
-                k.goals.push(text);
-                k.edited = false;
+                c.keys.insert(
+                    frame,
+                    Key {
+                        pose,
+                        edited: false,
+                    },
+                );
             }
             Cmd::CopyPose { frame, src } => {
-                check(c, frame)?;
-                let (pose, label) = match src {
-                    PoseRef::Named(n) => (named.unwrap_or_else(|| unreachable!()), n),
+                c.check_frame(frame)?;
+                let pose = match src {
+                    PoseRef::Named(_) => named.unwrap_or_else(|| unreachable!()),
                     PoseRef::Frame(m) => {
-                        check(c, m)?;
-                        (
-                            c.keys
-                                .get(&m)
-                                .map_or_else(|| c.sample(rig, m), |k| k.pose.clone()),
-                            format!("f{m}"),
-                        )
+                        c.check_frame(m)?;
+                        c.keys
+                            .get(&m)
+                            .map_or_else(|| c.sample(rig, m), |k| k.pose.clone())
                     }
                 };
                 c.keys.insert(
                     frame,
                     Key {
                         pose,
-                        goals: vec![format!("= {label}")],
                         edited: false,
                     },
                 );
             }
             Cmd::Hold { from, to } => {
-                check(c, to)?;
+                c.check_frame(to)?;
                 let pose = c
                     .keys
                     .get(&from)
@@ -160,17 +155,16 @@ fn run(p: &mut Project, rig: &Rig, cmds: Vec<Cmd>) -> Result<String, String> {
                     to,
                     Key {
                         pose,
-                        goals: vec![format!("hold f{from}")],
                         edited: false,
                     },
                 );
             }
             Cmd::Pin { eff, from, to } => {
-                check(c, to)?;
+                c.check_frame(to)?;
                 c.pins.push(Pin { eff, from, to })
             }
             Cmd::Ease { from, to, ease } => {
-                check(c, to)?;
+                c.check_frame(to)?;
                 let ks: Vec<u32> = c.keys.range(from..to).map(|(k, _)| *k).collect();
                 if ks.is_empty() {
                     c.eases.insert(from, ease);
@@ -180,20 +174,26 @@ fn run(p: &mut Project, rig: &Rig, cmds: Vec<Cmd>) -> Result<String, String> {
                 }
             }
             Cmd::Event { name, frame } => {
-                check(c, frame)?;
+                c.check_frame(frame)?;
                 c.events.push((name, frame))
             }
             Cmd::Airborne { from, to } => {
-                check(c, to)?;
+                c.check_frame(to)?;
                 c.airborne.push((from, to))
             }
             Cmd::Del { frame } => {
                 c.keys
                     .remove(&frame)
                     .ok_or_else(|| format!("no key at f{frame}"))?;
+                c.eases.remove(&frame);
             }
+            Cmd::Clear(what) => match what {
+                Clear::Pins => c.pins.clear(),
+                Clear::Events => c.events.clear(),
+                Clear::Airborne => c.airborne.clear(),
+            },
             Cmd::SavePose { name, frame } => {
-                check(c, frame)?;
+                c.check_frame(frame)?;
                 let pose = c.sample(rig, frame);
                 p.poses.insert(name, pose);
             }

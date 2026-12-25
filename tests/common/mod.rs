@@ -25,6 +25,8 @@ pub struct Opts {
     pub no_head_end: bool,
     /// Declare compression extensions as required (like a meshopt-optimized game build).
     pub compressed_ext: bool,
+    /// One spine bone only: neck and shoulders hang off the spine.
+    pub no_chest: bool,
 }
 
 impl Default for Opts {
@@ -38,6 +40,7 @@ impl Default for Opts {
             flipped: false,
             no_head_end: false,
             compressed_ext: false,
+            no_chest: false,
         }
     }
 }
@@ -167,20 +170,24 @@ static J: &[Joint] = &[
     ),
 ];
 
-pub fn build_test_humanoid(naming: Naming, scale: f32) -> Vec<u8> {
-    build(Opts {
-        naming,
-        scale,
-        ..Opts::default()
-    })
-}
-
 pub fn build(o: Opts) -> Vec<u8> {
     let joints: Vec<_> = J
         .iter()
-        .filter(|j| (o.toes || !j.0.ends_with("_toe")) && !(o.no_head_end && j.0 == "head_end"))
+        .filter(|j| {
+            (o.toes || !j.0.ends_with("_toe"))
+                && !(o.no_head_end && j.0 == "head_end")
+                && !(o.no_chest && j.0 == "chest")
+        })
         .collect();
     let idx_of = |orig: usize| joints.iter().position(|j| std::ptr::eq(*j, &J[orig]));
+    // nearest kept ancestor
+    let parent = |j: &Joint| {
+        let mut p = j.3;
+        while let Some(pi) = p.filter(|&pi| idx_of(pi).is_none()) {
+            p = J[pi].3;
+        }
+        p
+    };
     let k = 1.0 / o.scale;
     let mut nodes = vec![];
     // node 0 = armature parent, node 1 = mesh, joints start at 2
@@ -200,12 +207,12 @@ pub fn build(o: Opts) -> Vec<u8> {
             Naming::Unreal => j.2.to_string(),
             Naming::Gibberish => format!("Bone_{i:03}"),
         };
-        let pw = j.3.map_or([0.0; 3], |p| J[p].4);
+        let pw = parent(j).map_or([0.0; 3], |p| J[p].4);
         let t: Vec<f32> = (0..3).map(|a| (j.4[a] - pw[a]) * k).collect();
         let children: Vec<usize> = joints
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.3.and_then(idx_of) == Some(i))
+            .filter(|(_, c)| parent(c).and_then(idx_of) == Some(i))
             .map(|(ci, _)| ci + 2)
             .collect();
         let mut n = json!({"name": name, "translation": t});

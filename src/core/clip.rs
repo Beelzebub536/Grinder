@@ -36,7 +36,6 @@ impl Ease {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Key {
     pub pose: Pose,
-    pub goals: Vec<String>,
     pub edited: bool,
 }
 
@@ -75,6 +74,20 @@ impl Clip {
             airborne: vec![],
             weapon: None,
         }
+    }
+
+    pub fn check_frame(&self, f: u32) -> Result<(), String> {
+        if f > self.len {
+            Err(format!("f{f} past clip end (len {})", self.len))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn pinned(&self, e: Effector, f: u32) -> bool {
+        self.pins
+            .iter()
+            .any(|p| p.eff == e && (p.from..=p.to).contains(&f))
     }
 
     /// Interpolated pose without pins.

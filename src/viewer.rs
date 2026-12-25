@@ -1,8 +1,9 @@
 //! Local browser viewer: an embedded three.js page talking JSON over one WebSocket.
 //! Bound to 127.0.0.1 with a random token; Host and Origin are checked on every request.
+use crate::core::clip::Clip;
 use crate::core::edit;
 use crate::core::ik::Effector;
-use crate::core::project::{Project, sidecar_path};
+use crate::core::project::Project;
 use crate::core::session::Session;
 use crate::core::skeleton::{Pose, Std};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -105,7 +106,14 @@ impl App {
         host == format!("127.0.0.1:{}", self.port) || host == format!("localhost:{}", self.port)
     }
     fn token_ok(&self, q: &Q) -> bool {
-        q.get("t").is_some_and(|t| t == &self.token)
+        // constant time, so the token can't be guessed byte by byte from timing
+        q.get("t").is_some_and(|t| {
+            t.len() == self.token.len()
+                && t.bytes()
+                    .zip(self.token.bytes())
+                    .fold(0u8, |a, (x, y)| a | (x ^ y))
+                    == 0
+        })
     }
     /// Other web pages may not open our WebSocket.
     fn origin_ok(&self, h: &HeaderMap) -> bool {
@@ -129,7 +137,16 @@ async fn index(State(app): State<App>, h: HeaderMap, q: Q) -> Response {
     if !app.host_ok(&h) || !app.token_ok(&q) {
         return forbidden();
     }
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            // nothing outside this server: a hostile model can't make the page fetch other sites
+            (header::CONTENT_SECURITY_POLICY, "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        INDEX,
+    )
+        .into_response()
 }
 
 async fn file(State(app): State<App>, h: HeaderMap, Path(path): Path<String>) -> Response {
@@ -162,7 +179,9 @@ async fn ws(State(app): State<App>, h: HeaderMap, q: Q, up: WebSocketUpgrade) ->
 
 async fn socket(mut s: WebSocket, app: App) {
     let mut rx = app.changed.subscribe();
-    if s.send(Message::Text(state_json(&app).into()))
+    // which clip this page shows; separate from the AI's current clip
+    let mut view: Option<String> = None;
+    if s.send(Message::Text(state_json(&app, &view).into()))
         .await
         .is_err()
     {
@@ -172,8 +191,16 @@ async fn socket(mut s: WebSocket, app: App) {
         tokio::select! {
             m = s.recv() => match m {
                 Some(Ok(Message::Text(t))) => {
-                    let reply = handle(&app, &t).unwrap_or_else(|e| json!({"t": "error", "msg": e}));
-                    if !reply.is_null() && s.send(Message::Text(reply.to_string().into())).await.is_err() {
+                    // a bug in one message must not kill the server or lose the rig
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&app, &t, &mut view)))
+                        .unwrap_or_else(|_| Err("internal error (please report it)".into()));
+                    let out = match r {
+                        Ok(Reply::State) => state_json(&app, &view),
+                        Ok(Reply::None) => continue,
+                        Ok(Reply::Json(v)) => v.to_string(),
+                        Err(e) => json!({"t": "error", "msg": e}).to_string(),
+                    };
+                    if s.send(Message::Text(out.into())).await.is_err() {
                         break;
                     }
                 }
@@ -182,24 +209,36 @@ async fn socket(mut s: WebSocket, app: App) {
             },
             r = rx.recv() => match r {
                 Err(broadcast::error::RecvError::Closed) => break,
-                _ => if s.send(Message::Text(state_json(&app).into())).await.is_err() { break },
+                _ => if s.send(Message::Text(state_json(&app, &view).into())).await.is_err() { break },
             },
         }
     }
 }
 
-fn state_json(app: &App) -> String {
+enum Reply {
+    State,
+    None,
+    Json(Value),
+}
+
+fn state_json(app: &App, view: &Option<String>) -> String {
     let s = app.lock();
     let p = &s.p;
-    let mut v = json!({"t": "state", "clips": p.clips.keys().collect::<Vec<_>>(), "clip": p.current,
+    let name = view
+        .as_ref()
+        .filter(|n| p.clips.contains_key(*n))
+        .or(p.current.as_ref());
+    let mut v = json!({"t": "state", "clips": p.clips.keys().collect::<Vec<_>>(), "clip": name,
         "undo": s.can_undo(), "redo": s.can_redo(), "inbox": s.inbox.len()});
     if let Some(r) = &p.rig {
         let f = &r.frame;
         v["frame"] = json!({"fwd": f.fwd.to_array(), "up": f.up.to_array(), "right": f.right.to_array(), "origin": f.origin.to_array()});
         v["height"] = json!(r.height);
         v["stds"] = json!(Std::ALL.iter().map(|s| s.name()).collect::<Vec<_>>());
+        // the page reloads the mesh when this changes
+        v["model"] = json!(r.source.to_string_lossy());
     }
-    if let (Some(r), Some(c)) = (&p.rig, p.clip()) {
+    if let (Some(r), Some(c)) = (&p.rig, name.and_then(|n| p.clips.get(n))) {
         v["len"] = json!(c.len);
         v["fps"] = json!(c.fps);
         v["keys"] = json!(c.keys.keys().collect::<Vec<_>>());
@@ -220,12 +259,7 @@ fn state_json(app: &App) -> String {
     v.to_string()
 }
 
-fn pose_json(
-    r: &crate::core::rig::Rig,
-    clip: &crate::core::clip::Clip,
-    f: u32,
-    pose: &Pose,
-) -> Value {
+fn pose_json(r: &crate::core::rig::Rig, clip: &Clip, f: u32, pose: &Pose) -> Value {
     let w = r.world(pose);
     let m: Vec<Option<usize>> = Std::ALL.iter().map(|s| r.map.get(*s)).collect();
     json!({"t": "preview", "f": f, "hips": pose.hips_t.to_array(),
@@ -236,17 +270,18 @@ fn pose_json(
 
 fn num(v: &Value, k: &str) -> Result<u32, String> {
     v[k].as_u64()
-        .map(|n| n as u32)
-        .ok_or(format!("missing {k}"))
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or(format!("bad {k}"))
+}
+fn floats(v: &Value) -> Vec<f32> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_f64().map(|x| x as f32))
+        .collect()
 }
 fn vec3(v: &Value) -> Result<Vec3, String> {
-    let a: Vec<f32> = v
-        .as_array()
-        .ok_or("bad point")?
-        .iter()
-        .filter_map(|x| x.as_f64().map(|x| x as f32))
-        .collect();
-    match a[..] {
+    match floats(v)[..] {
         [x, y, z] if x.is_finite() && y.is_finite() && z.is_finite() => Ok(Vec3::new(x, y, z)),
         _ => Err("bad point".into()),
     }
@@ -257,23 +292,41 @@ fn eff(v: &Value) -> Result<Effector, String> {
         .and_then(Effector::parse)
         .ok_or("bad effector".into())
 }
-
-/// Apply one page message. Changes are one undo step each, saved, and broadcast.
-fn handle(app: &App, text: &str) -> Result<Value, String> {
+/// Apply one page message. Edits are one undo step each, saved, and broadcast.
+fn handle(app: &App, text: &str, view: &mut Option<String>) -> Result<Reply, String> {
     let m: Value = serde_json::from_str(text).map_err(|_| "bad message")?;
     let kind = m["t"].as_str().unwrap_or("");
-    let mut s = app.lock();
+    let mut guard = app.lock();
+    let s = &mut *guard;
     match kind {
-        "drag" | "add" => {
-            let (r, c) = (
-                s.p.rig.as_ref().ok_or("no rig")?,
-                s.p.clip().ok_or("no clip")?,
-            );
-            let f = num(&m, "f")?;
-            if kind == "add" {
-                let text = edit::diff(r, s.ai.get(&c.name), c, f);
-                return Ok(json!({"t": "added", "f": f, "text": text}));
+        "clip" => {
+            let n = m["name"].as_str().ok_or("missing name")?;
+            if !s.p.clips.contains_key(n) {
+                return Err(format!("no clip '{n}'"));
             }
+            *view = Some(n.into());
+            return Ok(Reply::State);
+        }
+        "undo" | "redo" => {
+            let ok = if kind == "undo" { s.undo() } else { s.redo() };
+            if ok {
+                save(&s.p);
+                drop(guard);
+                let _ = app.changed.send(());
+            }
+            return Ok(Reply::None);
+        }
+        _ => {}
+    }
+    let name = m["clip"].as_str().ok_or("missing clip")?.to_string();
+    let r = s.p.rig.as_ref().ok_or("no rig")?;
+    let c =
+        s.p.clips
+            .get(&name)
+            .ok_or_else(|| format!("no clip '{name}'"))?;
+    match kind {
+        "drag" => {
+            let f = num(&m, "f")?;
             let pose = edit::drag(
                 r,
                 c,
@@ -282,106 +335,84 @@ fn handle(app: &App, text: &str) -> Result<Value, String> {
                 vec3(&m["p"])?,
                 m["bal"].as_bool().unwrap_or(true),
             )?;
-            Ok(pose_json(r, c, f, &pose))
+            return Ok(Reply::Json(pose_json(r, c, f, &pose)));
+        }
+        "add" => {
+            let f = num(&m, "f")?;
+            c.check_frame(f)?;
+            return Ok(Reply::Json(
+                json!({"t": "added", "f": f, "text": edit::diff(r, s.ai.get(&name), c, f)}),
+            ));
         }
         "send" => {
-            let items: Vec<String> = m["items"]
+            let mut frames: Vec<u32> = m["frames"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|x| x.as_str().map(String::from))
+                .filter_map(|x| x.as_u64())
+                .filter_map(|x| u32::try_from(x).ok())
+                .filter(|f| *f <= c.len)
                 .collect();
+            frames.sort_unstable();
+            frames.dedup();
             let note = m["note"].as_str().unwrap_or("").trim().to_string();
-            if items.is_empty() && note.is_empty() {
+            if frames.is_empty() && note.is_empty() {
                 return Err("nothing to send".into());
             }
-            s.inbox.extend(items);
+            // written now, so later edits to a frame are included
+            let mut items = vec![format!("clip {name}:")];
+            items.extend(frames.iter().map(|f| edit::diff(r, s.ai.get(&name), c, *f)));
             if !note.is_empty() {
-                s.inbox.push(format!("note: {note}"));
+                items.push(format!("note: {note}"));
             }
-            drop(s);
+            s.inbox.extend(items);
+            drop(guard);
             let _ = app.changed.send(());
-            Ok(json!({"t": "sent"}))
+            return Ok(Reply::Json(json!({"t": "sent"})));
         }
-        "undo" | "redo" => {
-            let ok = if kind == "undo" { s.undo() } else { s.redo() };
-            if ok {
-                save(&s.p);
-                drop(s);
-                let _ = app.changed.send(());
-            }
-            Ok(Value::Null)
-        }
-        _ => {
-            let before = s.p.clone();
-            let p = &mut s.p;
-            let rig = p.rig.take().ok_or("no rig")?;
-            let r = change(&rig, p, kind, &m);
-            p.rig = Some(rig);
-            r?;
-            save(&s.p);
-            s.commit(before);
-            drop(s);
-            let _ = app.changed.send(());
-            Ok(Value::Null)
-        }
+        _ => {}
     }
-}
-
-fn change(
-    rig: &crate::core::rig::Rig,
-    p: &mut Project,
-    kind: &str,
-    m: &Value,
-) -> Result<(), String> {
-    if kind == "clip" {
-        let n = m["name"].as_str().ok_or("missing name")?;
-        if !p.clips.contains_key(n) {
-            return Err(format!("no clip '{n}'"));
-        }
-        p.current = Some(n.into());
-        return Ok(());
-    }
-    let name = p.current.clone().ok_or("no clip")?;
-    let c = p.clips.get_mut(&name).ok_or("no clip")?;
+    let before = s.p.clone();
+    // split borrows: the rig stays in place even if an edit fails
+    let Project { rig, clips, .. } = &mut s.p;
+    let (rig, c) = (
+        rig.as_ref().ok_or("no rig")?,
+        clips.get_mut(&name).ok_or("no clip")?,
+    );
     match kind {
         "drop" => {
-            let f = num(m, "f")?;
+            let f = num(&m, "f")?;
             let pose = edit::drag(
                 rig,
                 c,
                 f,
-                eff(m)?,
+                eff(&m)?,
                 vec3(&m["p"])?,
                 m["bal"].as_bool().unwrap_or(true),
             )?;
             edit::set_key(c, f, pose);
         }
         "rotate" => {
-            let f = num(m, "f")?;
+            let f = num(&m, "f")?;
             let std = m["std"].as_str().and_then(Std::parse).ok_or("bad bone")?;
-            let q: Vec<f32> = m["q"]
-                .as_array()
-                .ok_or("bad rotation")?
-                .iter()
-                .filter_map(|x| x.as_f64().map(|x| x as f32))
-                .collect();
-            let [x, y, z, w] = q[..] else {
+            let [x, y, z, w] = floats(&m["q"])[..] else {
                 return Err("bad rotation".into());
             };
             let pose = edit::rotate(rig, c, f, std, Quat::from_xyzw(x, y, z, w))?;
             edit::set_key(c, f, pose);
         }
-        "pin" => edit::toggle_pin(c, eff(m)?),
-        "retime" => edit::retime(c, num(m, "from")?, num(m, "to")?)?,
+        "pin" => edit::toggle_pin(c, eff(&m)?),
+        "retime" => edit::retime(c, num(&m, "from")?, num(&m, "to")?)?,
         o => return Err(format!("unknown message '{o}'")),
     }
-    Ok(())
+    save(&s.p);
+    s.commit(before);
+    drop(guard);
+    let _ = app.changed.send(());
+    Ok(Reply::None)
 }
 
 fn save(p: &Project) {
     // shortcut: a failed save is silent here; the AI's next tool call reports save errors
-    if let Some(r) = &p.rig {
-        let _ = p.save(&sidecar_path(&r.source));
-    }
+    let _ = p.save_sidecar();
 }

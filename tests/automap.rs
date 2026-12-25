@@ -92,3 +92,13 @@ fn describe_unmapped_format() {
     );
     assert!(describe_unmapped(&load(Opts::default())).is_empty());
 }
+
+#[test]
+fn short_spine_maps_each_bone_once() {
+    let (_, m) = map(Opts {
+        no_chest: true,
+        ..Opts::default()
+    });
+    assert!(m.get(Std::Spine).is_some());
+    assert_eq!(m.get(Std::Chest), None);
+}

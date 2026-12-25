@@ -18,10 +18,12 @@ let f = 0, playing = false, acc = 0;
 let preview = null;      // {f, rot, hips, joints, tip} while dragging
 let drag = null;         // {eff, plane, target}
 let selected = null;     // effector picked for nudging / rotating
-let ws = null, model = null, pendingDrag = false;
+let ws = null, model = null, modelPath = null, pendingDrag = false;
+let gizmoHold = null;    // rotation the user just set with the gizmo, kept until the server confirms it
+let version = 0, ghostKey = '';
 const nodes = new Map();
 const flags = { balance: true, travel: false, onion: true, trails: false, advanced: false };
-const basket = [];
+const basket = new Map(); // frame -> preview text; the server writes the final diff at send time
 
 // ---------- scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -43,9 +45,14 @@ scene.add(gizmo.getHelper());
 gizmo.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value;
   if (!e.value && gizmo.object && selected) {
-    send({ t: 'rotate', f, std: S.stds[HANDLES[selected] ?? 0], q: gizmo.object.quaternion.toArray() });
+    gizmoHold = { node: gizmo.object, q: gizmo.object.quaternion.clone() };
+    send({ t: 'rotate', clip: S.clip, f, std: S.stds[HANDLES[selected] ?? 0], q: gizmo.object.quaternion.toArray() });
   }
 });
+function clearGroup(g) {
+  g.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+  g.clear();
+}
 
 const handleGroup = new THREE.Group(), ghostGroup = new THREE.Group(), trailGroup = new THREE.Group();
 scene.add(handleGroup, ghostGroup, trailGroup);
@@ -72,9 +79,9 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.t === 'state') onState(m);
     else if (m.t === 'preview') { if (drag || pendingDrop) preview = m; }
-    else if (m.t === 'added') { basket.push(m.text); renderBasket(); }
-    else if (m.t === 'sent') { basket.length = 0; $('note').value = ''; renderBasket(); toast('Sent. Now tell your AI: check feedback', true); }
-    else if (m.t === 'error') toast(m.msg, false, true);
+    else if (m.t === 'added') { basket.set(m.f, m.text); renderBasket(); }
+    else if (m.t === 'sent') { basket.clear(); $('note').value = ''; renderBasket(); toast('Sent. Now tell your AI: check feedback', true); }
+    else if (m.t === 'error') { preview = null; pendingDrop = false; gizmoHold = null; renderTrack(); toast(m.msg, false, true); }
   };
 }
 let pendingDrop = false;
@@ -82,12 +89,13 @@ const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const status = (s) => { $('status').textContent = s; };
 
 function onState(m) {
-  const first = !S;
+  if (S && m.clip !== S.clip) { basket.clear(); renderBasket(); } // basket frames belong to one clip
   S = m;
-  preview = null; pendingDrop = false;
+  version++;
+  preview = null; pendingDrop = false; gizmoHold = null;
   if (!S.len && S.len !== 0) { status('no clip yet — ask your AI to make one'); }
   f = Math.min(f, S.len ?? 0);
-  if (first) { loadModel(); }
+  if (S.model && S.model !== modelPath) loadModel();
   const sel = $('clip');
   sel.innerHTML = '';
   for (const c of S.clips) sel.add(new Option(c, c, false, c === S.clip));
@@ -98,6 +106,11 @@ function onState(m) {
 }
 
 function loadModel() {
+  modelPath = S.model;
+  if (model) { scene.remove(model); model.traverse((o) => { o.geometry?.dispose(); }); model = null; }
+  if (grid) { scene.remove(grid); grid = null; }
+  nodes.clear();
+  gizmo.detach();
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   loader.load(`/model?t=${TOKEN}`, (g) => {
@@ -111,24 +124,29 @@ function loadModel() {
     scene.add(grid);
     comDot.scale.setScalar(h * 0.02);
     setView('side');
+    buildTrails();
   }, undefined, (e) => toast(`Can't load the model: ${e.message || e}`, false, true));
 }
 
 // ---------- pose ----------
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
-function hipsShift() {
+function hipsShift(fr = f) {
   // world offset between the authored (travelling) hips and the in-place hips shown when Travel is off
   if (flags.travel || !S?.hips) return new THREE.Vector3();
   const hn = nodes.get(S.hipsNode);
   if (!hn?.parent) return new THREE.Vector3();
   hn.parent.updateWorldMatrix(true, false);
-  return hn.parent.localToWorld(V(S.hips[f])).sub(hn.parent.localToWorld(V(S.hipsInPlace[f])));
+  return hn.parent.localToWorld(V(S.hips[fr])).sub(hn.parent.localToWorld(V(S.hipsInPlace[fr])));
 }
 function applyPose() {
   if (!S?.rot || !model) return;
   const p = preview && preview.f === f ? preview : null;
   const rot = p ? p.rot : S.rot[f];
-  S.nodes.forEach((n, i) => { const o = nodes.get(n); if (o && rot[i]) o.quaternion.fromArray(rot[i]); });
+  S.nodes.forEach((n, i) => {
+    const o = nodes.get(n);
+    if (!o || !rot[i] || (gizmo.dragging && o === gizmo.object)) return;
+    if (gizmoHold?.node === o) o.quaternion.copy(gizmoHold.q); else o.quaternion.fromArray(rot[i]);
+  });
   const hn = nodes.get(S.hipsNode);
   if (hn) {
     const h = p ? V(p.hips) : V(S.hips[f]);
@@ -151,7 +169,7 @@ function handlePos(eff, shift) {
 }
 
 function buildHandles() {
-  handleGroup.clear();
+  clearGroup(handleGroup);
   if (!S?.joints) return;
   const r = (S.height || 1.8) * 0.022;
   const effs = [...Object.keys(HANDLES), ...(S.weapon ? ['weapon_tip'] : [])];
@@ -175,12 +193,16 @@ function updateOverlays() {
   const c = S.com[f], out = S.out[f];
   comDot.position.set(c[0], S.frame.origin[1] + 0.002, c[2]).sub(new THREE.Vector3(shift.x, 0, shift.z));
   comDot.material.color.set(out > 0.03 ? 0xef4444 : 0x10b981);
-  ghostGroup.clear();
-  if (flags.onion && S.keys) {
-    const prev = [...S.keys].reverse().find((k) => k < f), next = S.keys.find((k) => k > f);
-    for (const k of [prev, next]) if (k !== undefined) ghostGroup.add(stick(S.joints[k], shift, k < f ? 0x60a5fa : 0xf87171));
+  // ghosts only change with the frame, the state or the Travel toggle
+  const key = `${version}|${f}|${flags.onion}|${flags.travel}`;
+  if (key !== ghostKey) {
+    ghostKey = key;
+    clearGroup(ghostGroup);
+    if (flags.onion && S.keys) {
+      const prev = [...S.keys].reverse().find((k) => k < f), next = S.keys.find((k) => k > f);
+      for (const k of [prev, next]) if (k !== undefined) ghostGroup.add(stick(S.joints[k], hipsShift(k), k < f ? 0x60a5fa : 0xf87171));
+    }
   }
-  trailGroup.position.copy(shift).negate();
 }
 function stick(js, shift, color) {
   const pts = [];
@@ -188,14 +210,14 @@ function stick(js, shift, color) {
   return new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.45 }));
 }
 function buildTrails() {
-  trailGroup.clear();
-  if (!flags.trails || !S?.joints) return;
-  const lines = [[8, 0x3b82f6], [12, 0xef4444], [15, 0x93c5fd], [19, 0xfca5a5]];
-  for (const [i, color] of lines) {
-    const pts = S.joints.filter((j) => j[i]).map((j) => V(j[i]));
-    if (pts.length > 1) trailGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color })));
+  clearGroup(trailGroup);
+  if (!flags.trails || !S?.joints || !model) return;
+  const shifts = S.joints.map((_, k) => hipsShift(k));
+  const line = (pts, color) => { if (pts.length > 1) trailGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color }))); };
+  for (const [i, color] of [[8, 0x3b82f6], [12, 0xef4444], [15, 0x93c5fd], [19, 0xfca5a5]]) {
+    line(S.joints.flatMap((j, k) => (j[i] ? [V(j[i]).sub(shifts[k])] : [])), color);
   }
-  if (S.tip) trailGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(S.tip.map(V)), new THREE.LineBasicMaterial({ color: 0xeab308 })));
+  if (S.tip) line(S.tip.map((t, k) => V(t).sub(shifts[k])), 0xeab308);
 }
 
 // ---------- camera ----------
@@ -242,12 +264,12 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   drag.moved = true;
   if (!pendingDrag) {
     pendingDrag = true;
-    requestAnimationFrame(() => { pendingDrag = false; if (drag?.target) send({ t: 'drag', f, eff: drag.eff, p: drag.target.toArray(), bal: flags.balance }); });
+    requestAnimationFrame(() => { pendingDrag = false; if (drag?.target) send({ t: 'drag', clip: S.clip, f, eff: drag.eff, p: drag.target.toArray(), bal: flags.balance }); });
   }
 });
 renderer.domElement.addEventListener('pointerup', () => {
   if (!drag) return;
-  if (drag.moved && drag.target) { send({ t: 'drop', f, eff: drag.eff, p: drag.target.toArray(), bal: flags.balance }); pendingDrop = true; }
+  if (drag.moved && drag.target) { send({ t: 'drop', clip: S.clip, f, eff: drag.eff, p: drag.target.toArray(), bal: flags.balance }); pendingDrop = true; }
   drag = null;
   orbit.enabled = true;
 });
@@ -268,7 +290,7 @@ document.querySelectorAll('[data-n]').forEach((b) => b.onclick = (e) => {
   if (!p) return;
   const fr = S.frame;
   p.addScaledVector(V(fr.fwd), a * step).addScaledVector(V(fr.up), u * step).addScaledVector(V(fr.right), r * step);
-  send({ t: 'drop', f, eff: selected, p: p.toArray(), bal: flags.balance });
+  send({ t: 'drop', clip: S.clip, f, eff: selected, p: p.toArray(), bal: flags.balance });
 });
 
 // ---------- timeline ----------
@@ -286,7 +308,7 @@ function renderTrack() {
     d.title = `key f${k} — drag to move it`;
     d.onpointerdown = (e) => { e.stopPropagation(); d.setPointerCapture(e.pointerId); d.dataset.from = k; };
     d.onpointermove = (e) => { if (d.dataset.from) d.style.left = x(frameAt(e)); };
-    d.onpointerup = (e) => { const from = +d.dataset.from, to = frameAt(e); delete d.dataset.from; if (to !== from) send({ t: 'retime', from, to }); else setFrame(to); };
+    d.onpointerup = (e) => { const from = +d.dataset.from, to = frameAt(e); delete d.dataset.from; if (to !== from) send({ t: 'retime', clip: S.clip, from, to }); else setFrame(to); };
     t.append(d);
   }
   const h = document.createElement('div'); h.className = 'head'; h.id = 'head'; t.append(h);
@@ -316,30 +338,30 @@ $('next').onclick = () => setFrame(f + 1);
 $('undo').onclick = () => send({ t: 'undo' });
 $('redo').onclick = () => send({ t: 'redo' });
 $('clip').onchange = (e) => send({ t: 'clip', name: e.target.value });
-document.querySelectorAll('[data-pin]').forEach((b) => b.onclick = () => send({ t: 'pin', eff: b.dataset.pin }));
+document.querySelectorAll('[data-pin]').forEach((b) => b.onclick = () => send({ t: 'pin', clip: S.clip, eff: b.dataset.pin }));
 for (const k of Object.keys(flags)) {
   $(k).onclick = () => {
     flags[k] = !flags[k];
     $(k).setAttribute('aria-pressed', String(flags[k]));
-    if (k === 'trails') buildTrails();
+    if (k === 'trails' || k === 'travel') buildTrails();
     if (k === 'advanced') selectEff(selected);
   };
 }
-$('add').onclick = () => send({ t: 'add', f });
-$('send').onclick = () => send({ t: 'send', items: basket, note: $('note').value });
+$('add').onclick = () => send({ t: 'add', clip: S.clip, f });
+$('send').onclick = () => send({ t: 'send', clip: S.clip, frames: [...basket.keys()], note: $('note').value });
 $('note').oninput = () => renderBasket();
 $('copy').onclick = () => navigator.clipboard?.writeText('check feedback');
 function renderBasket() {
   const ul = $('basket');
   ul.innerHTML = '';
-  basket.forEach((text, i) => {
+  for (const [fr, text] of basket) {
     const li = document.createElement('li');
     const s = document.createElement('span'); s.textContent = text;
-    const x = document.createElement('button'); x.textContent = '✕'; x.setAttribute('aria-label', 'Remove');
-    x.onclick = () => { basket.splice(i, 1); renderBasket(); };
+    const x = document.createElement('button'); x.textContent = '✕'; x.setAttribute('aria-label', `Remove frame ${fr}`);
+    x.onclick = () => { basket.delete(fr); renderBasket(); };
     li.append(s, x); ul.append(li);
-  });
-  $('send').disabled = !basket.length && !$('note').value.trim();
+  }
+  $('send').disabled = !basket.size && !$('note').value.trim();
 }
 let toastTimer = 0;
 function toast(text, withCopy = false, bad = false) {
@@ -353,6 +375,7 @@ function toast(text, withCopy = false, bad = false) {
 }
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+  if (e.key === ' ' && e.target.tagName === 'BUTTON') return; // let Space press the button
   if (e.key === ' ') { e.preventDefault(); togglePlay(); }
   else if (e.key === 'ArrowLeft') setFrame(f - 1);
   else if (e.key === 'ArrowRight') setFrame(f + 1);

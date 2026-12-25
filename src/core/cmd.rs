@@ -44,7 +44,6 @@ pub enum Cmd {
     KeyGoals {
         frame: u32,
         goals: Vec<GoalSpec>,
-        text: String,
     },
     CopyPose {
         frame: u32,
@@ -75,6 +74,7 @@ pub enum Cmd {
     Del {
         frame: u32,
     },
+    Clear(Clear),
     SavePose {
         name: String,
         frame: u32,
@@ -83,6 +83,13 @@ pub enum Cmd {
         hand: Side,
         length: f32,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Clear {
+    Pins,
+    Events,
+    Airborne,
 }
 
 pub const CHEATSHEET: &str = "Write animation commands, one per line or ';'-separated. Meters, character's own view; rig info gives height.
@@ -97,7 +104,7 @@ fN: GOAL ; GOAL ...   set key at frame N. GOALs:
 fN = POSE|fM ; fA-B hold ; del fN ; save pose NAME fN
 EFF pin fA-B   keep planted (no sliding)
 ease fA-B in|out|inout|linear|step   (in = slow start, fast end)
-event hit fN ; airborne fA-B ; weapon rhand|lhand LENGTH
+event hit fN ; airborne fA-B ; weapon rhand|lhand LENGTH ; clear pins|events|airborne
 Attack: anticipation (wind-up, readable) > strike 2-4 frames @30fps > hold 2-4 frames on impact (event hit) > overshoot > recover to idle. Pin planted feet. Then run check.
 Example jab, 30 frames: clip jab len 30 from idle ; lfoot pin f0-30 ; rfoot pin f0-30 / f8: wind-up (hands to guard, chest yaw -10) / f11: rhand at fwd 0.55 up 1.42 (scale to height) ; chest yaw 15 / f11-14 hold / f30 = idle / ease f8-11 in / event hit f11. The wind-up must be slower than the strike.";
 
@@ -107,6 +114,7 @@ const TOP: &[&str] = &[
     "event",
     "airborne",
     "del",
+    "clear",
     "save",
     "weapon",
     "lfoot",
@@ -202,7 +210,9 @@ fn pos(toks: &[&str]) -> R<Pos> {
             return Err(unknown(w, DIRS));
         }
         let v: f32 = match toks.get(i + 1).and_then(|n| n.parse::<f32>().ok()) {
-            Some(v) if !v.is_finite() => return Err(format!("bad number '{}'", toks[i + 1])),
+            Some(v) if !v.is_finite() || v.abs() > 100.0 => {
+                return Err(format!("bad number '{}' (max 100 m)", toks[i + 1]));
+            }
             Some(v) => {
                 i += 1;
                 v
@@ -371,6 +381,12 @@ fn command(toks: &[&str]) -> R<Cmd> {
         "del" => Ok(Cmd::Del {
             frame: frame(a(1))?,
         }),
+        "clear" => match a(1).copied().unwrap_or("") {
+            "pins" => Ok(Cmd::Clear(Clear::Pins)),
+            "events" => Ok(Cmd::Clear(Clear::Events)),
+            "airborne" => Ok(Cmd::Clear(Clear::Airborne)),
+            o => Err(unknown(o, &["pins", "events", "airborne"])),
+        },
         "save" => {
             if a(1).copied() != Some("pose") {
                 return Err(unknown(a(1).copied().unwrap_or(""), &["pose"]));
@@ -419,11 +435,7 @@ pub fn parse(text: &str) -> Result<Vec<Cmd>, String> {
                 .collect::<R<Vec<_>>>()
                 .map_err(err)?
                 .concat();
-            out.push(Cmd::KeyGoals {
-                frame,
-                goals,
-                text: body.trim().to_string(),
-            });
+            out.push(Cmd::KeyGoals { frame, goals });
         } else {
             for c in line.split(';').filter(|c| !c.trim().is_empty()) {
                 out.push(command(&c.split_whitespace().collect::<Vec<_>>()).map_err(err)?);

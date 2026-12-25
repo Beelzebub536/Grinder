@@ -99,7 +99,7 @@ impl Grinder {
     }
 
     /// Run an AI tool step. If it changed the project, that is one undo step and the
-    /// new AI version of the clips.
+    /// new AI version of the clips. A failed step leaves the project as it was.
     fn with<T>(&self, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let before = s.p.clone();
@@ -107,18 +107,16 @@ impl Grinder {
         // a bug must not take the whole session down
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut s.p)))
             .unwrap_or_else(|_| Err("internal error (please report it); state kept".into()));
-        if r.is_ok() && snap(&before) != snap(&s.p) {
+        if r.is_err() {
+            let rig = s.p.rig.take();
+            s.p = before;
+            s.p.rig = rig;
+        } else if snap(&before) != snap(&s.p) {
+            s.merge_ai(&before);
             s.commit(before);
-            s.ai = s.p.clips.clone();
             let _ = self.changed.send(());
         }
         r
-    }
-
-    fn save(p: &Project) -> Result<(), String> {
-        let r = p.rig.as_ref().ok_or("no rig")?;
-        p.save(&project::sidecar_path(&r.source))
-            .map_err(|e| format!("can't save project: {e}"))
     }
 
     fn summary(p: &Project) -> String {
@@ -190,10 +188,16 @@ impl Grinder {
                 let mut note = String::new();
                 if !fits {
                     p = Project::default();
-                    note = format!(
-                        "\nnote: {} doesn't match this model (bones changed) — started fresh",
-                        side.display()
-                    );
+                    // keep the old work: the fresh project is saved over `side` below
+                    let bak = side.with_extension("json.bak");
+                    if side.exists() && std::fs::rename(&side, &bak).is_ok() {
+                        note = format!(
+                            "\nnote: the saved project doesn't match this model (bones changed) — started fresh; old one kept at {}",
+                            bak.display()
+                        );
+                    } else {
+                        note = "\nnote: the saved project doesn't match this model (bones changed) — started fresh".into();
+                    }
                 }
                 if let Some(m) = p.map.take() {
                     r.map = m;
@@ -203,7 +207,7 @@ impl Grinder {
                 p.rig_path = Some(path);
                 p.rig = Some(r);
                 let mut s = Self::summary(&p) + &note;
-                if let Err(e) = Self::save(&p) {
+                if let Err(e) = p.save_sidecar() {
                     s += &format!("\nwarning: {e} (work won't be saved)");
                 }
                 self.state
@@ -219,6 +223,8 @@ impl Grinder {
             }),
             "map" => self.with(|p| {
                 let r = p.rig.as_mut().ok_or("no rig loaded — call rig first")?;
+                // the rig isn't rolled back on error, so change a copy
+                let mut map = r.map.clone();
                 for pair in rest.split_whitespace() {
                     let (s, b) = pair
                         .split_once('=')
@@ -231,14 +237,15 @@ impl Grinder {
                         .iter()
                         .position(|n| *n == b)
                         .ok_or_else(|| cmd::unknown(b, &names))?;
-                    if let Some(other) = r.map.std_of(bi).filter(|o| *o != s) {
+                    if let Some(other) = map.std_of(bi).filter(|o| *o != s) {
                         return Err(format!("{b} is already mapped to {}", other.name()));
                     }
-                    r.map.set(s, bi);
+                    map.set(s, bi);
                 }
-                r.frame = frame::detect(&r.rest_world(), &r.map);
+                r.frame = frame::detect(&r.rest_world(), &map);
+                r.map = map;
                 p.map = Some(r.map.clone());
-                Self::save(p)?;
+                p.save_sidecar()?;
                 Ok(Self::summary(p))
             }),
             o => Err(cmd::unknown(o, &["load", "builtin", "map", "info"])),
@@ -280,7 +287,7 @@ impl Grinder {
                 }
                 o => return Err(cmd::unknown(o, &["list", "use", "delete", "rename"])),
             }
-            Self::save(p)?;
+            p.save_sidecar()?;
             if p.clips.is_empty() {
                 return Ok("no clips — start with pose: clip <name> len <n>".into());
             }
@@ -312,14 +319,8 @@ impl Grinder {
     fn pose_cmd(&self, lines: &str) -> R {
         let cmds = cmd::parse(lines)?;
         self.with(|p| {
-            let before = p.clone();
             let r = apply::apply(p, cmds)?;
-            if let Err(e) = Self::save(p) {
-                let rig = p.rig.take();
-                *p = before;
-                p.rig = rig;
-                return Err(e);
-            }
+            p.save_sidecar()?;
             Ok(r)
         })
     }
@@ -340,7 +341,7 @@ impl Grinder {
             for t in c.split_whitespace() {
                 if t.starts_with('f') && t[1..].starts_with(|ch: char| ch.is_ascii_digit()) {
                     let f = frames(t)?;
-                    range = Some((*f.first().unwrap(), *f.last().unwrap()));
+                    range = f.iter().min().zip(f.iter().max()).map(|(a, b)| (*a, *b));
                 } else {
                     let names: Vec<&str> = t.split(',').collect();
                     if let Some(bad) = names.iter().find(|n| !checks::NAMES.contains(n)) {
@@ -404,7 +405,7 @@ impl Grinder {
             let r = p.rig.as_ref().ok_or("no rig loaded — call rig first")?;
             let c = c.trim();
             let end = c
-                .to_lowercase()
+                .to_ascii_lowercase()
                 .find(".glb")
                 .map(|i| i + 4)
                 .ok_or("give an output path ending in .glb, e.g. punch.glb")?;

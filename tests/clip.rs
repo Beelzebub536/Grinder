@@ -10,7 +10,6 @@ use grinder::core::skeleton::{Pose, Std};
 fn key(p: Pose) -> Key {
     Key {
         pose: p,
-        goals: vec![],
         edited: false,
     }
 }

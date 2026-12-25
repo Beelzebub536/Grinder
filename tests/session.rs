@@ -73,3 +73,63 @@ fn ai_version_tracks_ai_calls_and_reads_do_not_add_steps() {
     assert!(s.undo());
     assert!(!s.can_undo(), "check must not add an undo step");
 }
+
+#[test]
+fn ai_version_keeps_the_users_unsent_edits_out() {
+    let g = setup();
+    pose(&g, "clip a len 10 from idle\nf5: rhand at fwd 0.3 up 1.2");
+    let (s, _) = g.session();
+    let ai_f5 = serde_json::to_string(&s.lock().unwrap().ai["a"].keys[&5].pose).unwrap();
+    {
+        // the user edits f5 in the viewer
+        let mut st = s.lock().unwrap();
+        let st = &mut *st;
+        let rig = st.p.rig.as_ref().unwrap();
+        let c = st.p.clips.get_mut("a").unwrap();
+        let moved = grinder::core::edit::drag(
+            rig,
+            c,
+            5,
+            grinder::core::ik::Effector::RHand,
+            rig.frame.to_world(0.4, 1.4, 0.2),
+            false,
+        )
+        .unwrap();
+        grinder::core::edit::set_key(c, 5, moved);
+    }
+    pose(&g, "f8: lhand at fwd 0.3 up 1.2");
+    let st = s.lock().unwrap();
+    assert_eq!(
+        serde_json::to_string(&st.ai["a"].keys[&5].pose).unwrap(),
+        ai_f5,
+        "user's f5 edit must not become the AI's version"
+    );
+    assert!(st.ai["a"].keys.contains_key(&8));
+}
+
+#[test]
+fn undo_restores_the_joint_mapping() {
+    let g = setup();
+    let (s, _) = g.session();
+    let names: Vec<String> = s
+        .lock()
+        .unwrap()
+        .p
+        .rig
+        .as_ref()
+        .unwrap()
+        .skeleton
+        .bones
+        .iter()
+        .map(|b| b.name.clone())
+        .collect();
+    let before = s.lock().unwrap().p.rig.as_ref().unwrap().map.clone();
+    g.rig(Parameters(Arg {
+        cmd: format!(
+            "map l_toe={}",
+            names.iter().find(|n| n.contains("finger1")).unwrap()
+        ),
+    }));
+    assert!(s.lock().unwrap().undo());
+    assert_eq!(s.lock().unwrap().p.rig.as_ref().unwrap().map, before);
+}

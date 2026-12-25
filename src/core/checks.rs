@@ -4,7 +4,7 @@ use crate::core::ik::{self, Effector};
 use crate::core::project::Project;
 use crate::core::rig::Rig;
 use crate::core::skeleton::Std::{self, *};
-use glam::{Affine3A, Quat, Vec2, Vec3};
+use glam::{Affine3A, Vec2, Vec3};
 
 pub const NAMES: [&str; 9] = [
     "slide", "ground", "balance", "limits", "clip", "pop", "arc", "timing", "ends",
@@ -15,7 +15,6 @@ struct Ctx<'a> {
     clip: &'a Clip,
     frames: Vec<u32>,
     w: Vec<Vec<Affine3A>>,
-    rot: Vec<Vec<Quat>>,
     poses: Vec<crate::core::skeleton::Pose>,
     rest: Vec<Affine3A>,
     h: f32,
@@ -79,7 +78,6 @@ pub fn run(rig: &Rig, clip: &Clip, range: Option<(u32, u32)>, only: Option<&[&st
         clip,
         frames: (a..=b).collect(),
         w: poses.iter().map(|p| rig.world(p)).collect(),
-        rot: poses.iter().map(|p| p.rot.clone()).collect(),
         poses: poses.clone(),
         rest: rig.rest_world(),
         h: rig.height,
@@ -144,13 +142,6 @@ pub fn run(rig: &Rig, clip: &Clip, range: Option<(u32, u32)>, only: Option<&[&st
     lines.join("\n")
 }
 
-fn pinned(c: &Ctx, e: Effector, f: u32) -> bool {
-    c.clip
-        .pins
-        .iter()
-        .any(|p| p.eff == e && (p.from..=p.to).contains(&f))
-}
-
 fn slide(c: &Ctx) -> Vec<String> {
     let mut out = vec![];
     for (s, e, n) in [
@@ -158,12 +149,11 @@ fn slide(c: &Ctx) -> Vec<String> {
         (RFoot, Effector::RFoot, "rfoot"),
     ] {
         let r0 = c.rest_up(s);
-        let grounded = |f: u32| pinned(c, e, f) || c.c(c.p(f, s)).y <= r0 + 0.02;
+        let grounded = |f: u32| c.clip.pinned(e, f) || c.c(c.p(f, s)).y <= r0 + 0.02;
         let hits: Vec<(u32, f32)> = c
             .frames
             .iter()
-            .skip(1)
-            .filter(|&&f| grounded(f) && grounded(f - 1))
+            .filter(|&&f| f > 0 && grounded(f) && grounded(f - 1))
             .map(|&f| (f, c.ground2(c.p(f, s)).distance(c.ground2(c.p(f - 1, s)))))
             .filter(|h| h.1 > 0.01)
             .collect();
@@ -514,12 +504,12 @@ fn pop(c: &Ctx) -> Vec<String> {
             if f == 0 || f > c.clip.len {
                 0.0
             } else {
-                c.rot[f as usize - 1][b]
-                    .angle_between(c.rot[f as usize][b])
+                c.poses[f as usize - 1].rot[b]
+                    .angle_between(c.poses[f as usize].rot[b])
                     .to_degrees()
             }
         };
-        for &f in c.frames.iter().skip(1) {
+        for &f in c.frames.iter().filter(|&&f| f > 0) {
             let (v, n) = (d(f), d(f - 1).max(d(f + 1)));
             if v > 30.0 && v > 3.0 * n {
                 out.push(format!("pop {} f{f} {}°", s.name(), v.round() as i32))

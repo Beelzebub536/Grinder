@@ -102,13 +102,11 @@ impl Project {
         BTreeMap::from([("idle".to_string(), idle), ("guard".to_string(), guard)])
     }
 
-    /// Named pose: user-saved first, then built-in.
-    pub fn pose(&self, name: &str) -> Option<Pose> {
-        self.poses.get(name).cloned().or_else(|| {
-            self.rig
-                .as_ref()
-                .and_then(|r| Self::builtin_poses(r).remove(name))
-        })
+    /// Save to the rig's project file in the data folder.
+    pub fn save_sidecar(&self) -> Result<(), String> {
+        let r = self.rig.as_ref().ok_or("no rig")?;
+        self.save(&sidecar_path(&r.source))
+            .map_err(|e| format!("can't save project: {e}"))
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {

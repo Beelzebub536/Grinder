@@ -55,7 +55,10 @@ fn exported_glb_reimports_with_clip() {
     let p = proj(include_str!("golden/jab.txt"));
     let o = out("jab.glb");
     let msg = export(p.rig.as_ref().unwrap(), &[p.clip().unwrap()], &o, OPTS).unwrap();
-    assert!(msg.starts_with("wrote jab.glb 1 clips "), "{msg}");
+    assert!(
+        msg.starts_with("wrote ") && msg.contains("jab.glb 1 clips "),
+        "{msg}"
+    );
     let (g, _) = reimport(&o);
     let a = g.animations().next().unwrap();
     assert_eq!(a.name(), Some("jab"));
